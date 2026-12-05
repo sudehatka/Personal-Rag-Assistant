@@ -1,0 +1,9 @@
+# Yerel Ollama LLM ve Embedding model yapilandirmasi
+ollama_base_url: http://localhost:11434
+llm_model: qwen2.5:3b
+embedding_model: bge-m3
+temperature: 0.3
+num_ctx: 2048
+keep_alive: "30m"
+embedding_keep_alive_seconds: 1800
+prewarm_on_startup: true

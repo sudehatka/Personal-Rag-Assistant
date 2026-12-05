@@ -1,0 +1,185 @@
+"""Merkezi yapilandirma: YAML (configs/*.yaml) + .env + ortam degiskenleri.
+
+Oncelik sirasi (en yuksekten en dusuge):
+1. Isletim sistemi ortam degiskenleri (OS env)
+2. backend/.env dosyasi
+3. backend/configs/{rag,llm}.yaml dosyalari
+4. Sinif varsayilanlari
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# backend/ dizini: backend/src/rag_assistant/core/settings.py -> parents[3]
+BACKEND_DIR = Path(__file__).resolve().parents[3]
+CONFIGS_DIR = BACKEND_DIR / "configs"
+
+
+def load_yaml_config(filename: str) -> dict[str, Any]:
+    """configs/ altindaki YAML dosyasini guvenle yukler."""
+    path = CONFIGS_DIR / filename
+    if not path.exists():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+_RAG_YAML = load_yaml_config("rag.yaml")
+_LLM_YAML = load_yaml_config("llm.yaml")
+
+
+class Settings(BaseSettings):
+    """Merkezi uygulama, LLM, RAG ve connector yapilandirmasi."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(BACKEND_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Uygulama ayarlari
+    APP_NAME: str = "Personal RAG Assistant API"
+    APP_VERSION: str = "2.0.0"
+    APP_HOST: str = "0.0.0.0"
+    APP_PORT: int = 8010
+    API_PREFIX: str = "/api"
+    LOG_LEVEL: str = "INFO"
+    CORS_ORIGINS: list[str] = Field(
+        default_factory=lambda: [
+            "http://localhost:3010",
+            "http://127.0.0.1:3010",
+        ]
+    )
+
+    # Yerel Ollama ayarlari (configs/llm.yaml varsayilanlari)
+    OLLAMA_BASE_URL: str = str(_LLM_YAML.get("ollama_base_url", "http://localhost:11434"))
+    LLM_MODEL: str = str(_LLM_YAML.get("llm_model", "qwen2.5:3b"))
+    EMBEDDING_MODEL: str = str(_LLM_YAML.get("embedding_model", "bge-m3"))
+    LLM_TEMPERATURE: float = float(_LLM_YAML.get("temperature", 0.3))
+    LLM_NUM_CTX: int = int(_LLM_YAML.get("num_ctx", 2048))
+    LLM_KEEP_ALIVE: str = str(_LLM_YAML.get("keep_alive", "30m"))
+    EMBEDDING_KEEP_ALIVE_SECONDS: int = int(_LLM_YAML.get("embedding_keep_alive_seconds", 1800))
+    PREWARM_ON_STARTUP: bool = bool(_LLM_YAML.get("prewarm_on_startup", True))
+
+    # Dizin yollari
+    DATA_DIR: Path = BACKEND_DIR / "data"
+    CHROMA_DB_DIR: Path = BACKEND_DIR / "chroma_db"
+    CONFIGS_DIR: Path = CONFIGS_DIR
+
+    # Vektor veritabani ve RAG ayarlari (configs/rag.yaml varsayilanlari)
+    CHROMA_COLLECTION_NAME: str = str(_RAG_YAML.get("collection_name", "personal_rag_knowledge"))
+    CHUNK_SIZE: int = int(_RAG_YAML.get("chunk_size", 800))
+    CHUNK_OVERLAP: int = int(_RAG_YAML.get("chunk_overlap", 150))
+    RETRIEVAL_K: int = int(_RAG_YAML.get("retrieval_k", 4))
+    GENERAL_RETRIEVAL_K: int = int(_RAG_YAML.get("general_retrieval_k", 2))
+    DOC_HINT_RETRIEVAL_K: int = int(_RAG_YAML.get("doc_hint_retrieval_k", 3))
+    DEFAULT_MAX_DISTANCE: float = float(_RAG_YAML.get("default_max_distance", 0.86))
+    BROAD_MAX_DISTANCE: float = float(_RAG_YAML.get("broad_max_distance", 1.08))
+    MAX_CONTEXT_CHARS_PER_CHUNK: int = int(_RAG_YAML.get("max_context_chars_per_chunk", 700))
+    HISTORY_MAX_MESSAGES: int = int(_RAG_YAML.get("history_max_messages", 6))
+    DEFAULT_CATEGORY: str = str(_RAG_YAML.get("default_category", "genel"))
+
+    # Yukleme sinirlamalari
+    ALLOWED_EXTENSIONS: tuple[str, ...] = tuple(
+        _RAG_YAML.get(
+            "allowed_extensions",
+            (".pdf", ".txt", ".md", ".docx", ".pptx", ".xlsx", ".csv"),
+        )
+    )
+    LINKEDIN_ALLOWED_EXTENSIONS: tuple[str, ...] = tuple(
+        _RAG_YAML.get("linkedin_allowed_extensions", (".zip", ".csv"))
+    )
+    LINKEDIN_DEFAULT_CATEGORY: str = "iş"
+    MAX_UPLOAD_SIZE_MB: int = int(_RAG_YAML.get("max_upload_size_mb", 50))
+    MAX_LINKEDIN_UPLOAD_SIZE_MB: int = int(_RAG_YAML.get("max_linkedin_upload_size_mb", 100))
+    DESKTOP_DEFAULT_CATEGORY: str = "genel"
+    DESKTOP_MAX_FILE_MB: int = int(_RAG_YAML.get("desktop_max_file_mb", 25))
+
+    # Outlook / Microsoft Graph (MSAL Device Code Flow) ayarlari
+    OUTLOOK_CLIENT_ID: str = "e46a17ff-4d6e-43af-a813-a01e7edaae59"
+    OUTLOOK_AUTHORITY: str = "https://login.microsoftonline.com/common"
+    OUTLOOK_SCOPES: tuple[str, ...] = ("Mail.Read",)
+    OUTLOOK_DEFAULT_CATEGORY: str = "iş"
+
+    # Google (Gmail & Google Drive - Salt-Okunur OAuth 2.0 + PKCE) ayarlari
+    GOOGLE_CREDENTIALS_PATH: Path = BACKEND_DIR / "credentials.json"
+    GOOGLE_REDIRECT_URI: str = "http://localhost:8010/api/connectors/google/auth/callback"
+    GOOGLE_GMAIL_SCOPE: str = "https://www.googleapis.com/auth/gmail.readonly"
+    GOOGLE_DRIVE_SCOPE: str = "https://www.googleapis.com/auth/drive.readonly"
+    GMAIL_DEFAULT_CATEGORY: str = "kişisel"
+    GOOGLE_DRIVE_DEFAULT_CATEGORY: str = "iş"
+    GOOGLE_DRIVE_MAX_FILE_MB: int = int(_RAG_YAML.get("google_drive_max_file_mb", 20))
+
+    @property
+    def linkedin_data_dir(self) -> Path:
+        return self.DATA_DIR / "linkedin"
+
+    @property
+    def outlook_data_dir(self) -> Path:
+        return self.DATA_DIR / "outlook"
+
+    @property
+    def outlook_token_cache_path(self) -> Path:
+        return self.outlook_data_dir / "token_cache.bin"
+
+    @property
+    def outlook_config_path(self) -> Path:
+        return self.outlook_data_dir / "config.json"
+
+    @property
+    def planner_data_dir(self) -> Path:
+        return self.DATA_DIR / "planner"
+
+    @property
+    def desktop_data_dir(self) -> Path:
+        return self.DATA_DIR / "desktop"
+
+    @property
+    def desktop_config_path(self) -> Path:
+        return self.desktop_data_dir / "config.json"
+
+    @property
+    def chats_storage_path(self) -> Path:
+        return self.DATA_DIR / "chats.json"
+
+    @property
+    def google_data_dir(self) -> Path:
+        return self.DATA_DIR / "google"
+
+    @property
+    def google_token_path(self) -> Path:
+        return self.google_data_dir / "token.json"
+
+    def ensure_directories(self) -> None:
+        """Gerekli veri ve veritabani klasorlerinin mevcut olmasini saglar."""
+        for folder in (
+            self.DATA_DIR,
+            self.linkedin_data_dir,
+            self.outlook_data_dir,
+            self.google_data_dir,
+            self.planner_data_dir,
+            self.desktop_data_dir,
+            self.CHROMA_DB_DIR,
+        ):
+            folder.mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Onbelleklenmis Settings ornegini doner."""
+    instance = Settings()
+    instance.ensure_directories()
+    return instance
+
+
+settings = get_settings()

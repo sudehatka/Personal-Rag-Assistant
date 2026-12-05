@@ -1,0 +1,104 @@
+"""Belge yukleme, kaynak listeleme, kategori guncelleme ve silme router'i."""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
+
+from rag_assistant.core.settings import settings
+from rag_assistant.rag.vector_store import get_vector_store_manager
+from rag_assistant.schemas import (
+    SourceCategoryUpdateRequest,
+    SourceCategoryUpdateResponse,
+    SourceDeleteResponse,
+    SourcesResponse,
+    UploadResponse,
+)
+from rag_assistant.services.ingestion import get_ingestion_service
+
+logger = logging.getLogger(__name__)
+router = APIRouter(tags=["Documents"])
+
+
+@router.post("/upload", response_model=UploadResponse, summary="Yerel dosya yukle ve indeksle")
+async def upload_file(
+    file: UploadFile = File(..., description="PDF, TXT, MD, DOCX, PPTX, XLSX veya CSV dosyasi"),
+    category: str = Form(default=settings.DEFAULT_CATEGORY, description="Dosya kategorisi"),
+) -> UploadResponse:
+    return await get_ingestion_service().ingest_local_upload(file=file, category=category)
+
+
+@router.get("/sources", response_model=SourcesResponse, summary="Indekslenmis kaynaklari listele")
+async def list_sources() -> SourcesResponse:
+    manager = get_vector_store_manager()
+    try:
+        return await run_in_threadpool(manager.list_sources)
+    except Exception as exc:
+        logger.exception("Kaynak listesi alinamadi: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Kaynaklar listelenirken hata oluştu: {exc}",
+        ) from exc
+
+
+@router.patch(
+    "/sources/{content_hash}/category",
+    response_model=SourceCategoryUpdateResponse,
+    summary="Bir kaynagin kategorisini guncelle",
+)
+async def update_source_category(
+    content_hash: str,
+    request: SourceCategoryUpdateRequest,
+) -> SourceCategoryUpdateResponse:
+    normalized_cat = request.category.strip()
+    if not normalized_cat:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Kategori adı boş olamaz."
+        )
+
+    manager = get_vector_store_manager()
+    try:
+        updated_chunks = await run_in_threadpool(
+            manager.update_source_category,
+            content_hash,
+            normalized_cat,
+        )
+    except Exception as exc:
+        logger.exception("Kategori guncelleme hatasi: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Kategori güncellenemedi: {exc}",
+        ) from exc
+
+    if updated_chunks == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Güncellenecek belge bulunamadı."
+        )
+
+    return SourceCategoryUpdateResponse(
+        content_hash=content_hash,
+        category=normalized_cat,
+        updated_chunks=updated_chunks,
+        message=f"Kategori '{normalized_cat}' olarak güncellendi.",
+    )
+
+
+@router.delete(
+    "/sources/{content_hash}",
+    response_model=SourceDeleteResponse,
+    summary="Indekslenmis bir belgeyi sil",
+)
+async def delete_source(content_hash: str) -> SourceDeleteResponse:
+    manager = get_vector_store_manager()
+    deleted_chunks = await run_in_threadpool(manager.delete_by_content_hash, content_hash)
+    if deleted_chunks == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Silinecek belge bulunamadı."
+        )
+    return SourceDeleteResponse(
+        content_hash=content_hash,
+        deleted_chunks=deleted_chunks,
+        message="Belge bilgi tabanından kaldırıldı.",
+    )

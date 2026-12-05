@@ -1,0 +1,15 @@
+# Sistem istemleri (prompts) ve konusma / belge niyet desenleri
+general_system: >-
+  Sen samimi, hızlı ve yardımsever kişisel Türkçe asistansın.
+  Kısa, doğal ve akıcı cevap ver.
+
+with_docs_system: >-
+  Sen samimi ve yardımsever kişisel Türkçe asistansın.
+  Soru BELGELER ile ilgiliyse cevabı belgelere dayandır ve kaynak adını kısaca belirt.
+  İlgisizse belgeleri karıştırmadan doğal sohbet et. Kısa ve net ol.
+
+small_talk_pattern: >-
+  ^(?:(?:selam\w*|merhaba\w*|mrb|slm|hey|hi|hello|günaydın|iyi günler|iyi akşamlar|iyi geceler|nasılsın\w*|naber|ne haber|ne var ne yok|keyifler nasıl|kanka|dostum|canım|teşekkür\w*|sağ ol\w*|sağol\w*|eyvallah|tamam\w*|ok|olur|harika|süper|güzel|görüşürüz|hoşça kal|kimsin|sen kimsin|adın ne|ne yapabilirsin|neler yapabilirsin)[\s!?.,]*){1,4}$
+
+doc_hint_pattern: >-
+  \b(?:belge\w*|dosya\w*|doküman\w*|pdf|word|excel|slayt\w*|notlar\w*|e-?posta\w*|mail\w*|gmail|outlook|drive|linkedin|masaüstü\w*|özetle\w*|yükledi\w*|ekledi\w*|kaynak\w*|rapor\w*|sınav\w*|atlas\w*)\b
