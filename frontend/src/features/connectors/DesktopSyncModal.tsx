@@ -247,7 +247,7 @@ export function DesktopSyncModal({
                     value={newFolder}
                     disabled={savingConfig || isSyncing}
                     onChange={(e) => setNewFolder(e.target.value)}
-                    placeholder="Başka klasör yolu ekle (örn: C:\Users\suden\Documents)"
+                    placeholder="Başka klasör yolu ekle (örn: C:\Users\Kullanici\Documents)"
                     className="min-w-0 flex-1 rounded-xl border border-white/10 bg-zinc-900/70 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-white/25 focus:outline-none"
                   />
                   <button
