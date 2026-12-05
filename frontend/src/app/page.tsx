@@ -1,4 +1,4 @@
-import { AssistantShell } from "@/components/AssistantShell";
+import { AssistantShell } from "@/features/assistant";
 
 export default function HomePage() {
   return <AssistantShell />;

@@ -1,0 +1,31 @@
+# RAG indeksleme, bolumleme (chunking) ve getirme (retrieval) ayarlari
+collection_name: personal_rag_knowledge
+chunk_size: 800
+chunk_overlap: 150
+retrieval_k: 4
+general_retrieval_k: 2
+doc_hint_retrieval_k: 3
+default_max_distance: 0.86
+broad_max_distance: 1.08
+max_context_chars_per_chunk: 700
+history_max_messages: 6
+default_category: genel
+
+# Desteklenen dosya uzantilari ve boyut limitleri
+allowed_extensions:
+  - .pdf
+  - .txt
+  - .md
+  - .docx
+  - .pptx
+  - .xlsx
+  - .csv
+
+linkedin_allowed_extensions:
+  - .zip
+  - .csv
+
+max_upload_size_mb: 50
+max_linkedin_upload_size_mb: 100
+desktop_max_file_mb: 25
+google_drive_max_file_mb: 20

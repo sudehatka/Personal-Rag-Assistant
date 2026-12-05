@@ -17,6 +17,18 @@ backend/.venv/
 **/__pycache__/
 *.py[cod]
 *.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# MLflow / Evaluation / Docs build
+mlruns/
+mlflow.db
+backend/mlruns/
+backend/mlflow.db
+backend/evaluation/last_report.json
+site/
 
 # Yerel kullanıcı verileri ve vektör veritabanı
 backend/chroma_db/*

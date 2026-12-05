@@ -1,0 +1,71 @@
+name: personal-rag-assistant
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: rag-assistant-backend
+    ports:
+      - "8010:8010"
+    environment:
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:3b}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
+      DESKTOP_WATCH_ENABLED: ${DESKTOP_WATCH_ENABLED:-false}
+      PREWARM_ON_STARTUP: ${PREWARM_ON_STARTUP:-true}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/chroma_db:/app/chroma_db
+      - ./backend/configs:/app/configs:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8010}
+    container_name: rag-assistant-frontend
+    ports:
+      - "3010:3010"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Opsiyonel: Host makinedeki yerel Ollama yerine container icinde calistirmak icin
+  # `docker compose --profile ollama up -d` kullanilabilir.
+  ollama:
+    image: ollama/ollama:latest
+    container_name: rag-assistant-ollama
+    profiles: ["ollama"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    restart: unless-stopped
+
+  # Opsiyonel: MLflow degerlendirme sonuclarini arayuzde incelemek icin
+  # `docker compose --profile mlflow up -d` -> http://localhost:5000
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.19.0
+    container_name: rag-assistant-mlflow
+    profiles: ["mlflow"]
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./backend/mlruns:/mlruns
+    command: mlflow ui --host 0.0.0.0 --port 5000 --backend-store-uri file:///mlruns
+    restart: unless-stopped
+
+volumes:
+  ollama_models:

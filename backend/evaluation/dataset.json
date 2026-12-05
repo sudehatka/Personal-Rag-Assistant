@@ -1,0 +1,124 @@
+{
+  "version": "1.0.0",
+  "description": "Personal RAG Assistant offline + live RAG değerlendirme veri seti",
+  "routing_cases": [
+    {
+      "id": "route-01",
+      "query": "merhaba nasılsın",
+      "expected_small_talk": true,
+      "expected_doc_hint": false
+    },
+    {
+      "id": "route-02",
+      "query": "selam",
+      "expected_small_talk": true,
+      "expected_doc_hint": false
+    },
+    {
+      "id": "route-03",
+      "query": "teşekkürler iyi akşamlar",
+      "expected_small_talk": true,
+      "expected_doc_hint": false
+    },
+    {
+      "id": "route-04",
+      "query": "gmail maillerimde proje toplantısı ne zaman?",
+      "expected_small_talk": false,
+      "expected_doc_hint": true
+    },
+    {
+      "id": "route-05",
+      "query": "drive dosyalarımdaki bütçe tablosunu özetle",
+      "expected_small_talk": false,
+      "expected_doc_hint": true
+    },
+    {
+      "id": "route-06",
+      "query": "staj raporu pdf dosyasındaki hedefler neler?",
+      "expected_small_talk": false,
+      "expected_doc_hint": true
+    },
+    {
+      "id": "route-07",
+      "query": "Python list comprehension nasıl yazılır?",
+      "expected_small_talk": false,
+      "expected_doc_hint": false
+    },
+    {
+      "id": "route-08",
+      "query": "cv belgelerimdeki eğitim bilgilerim nelerdir?",
+      "expected_small_talk": false,
+      "expected_doc_hint": true
+    }
+  ],
+  "privacy_cases": [
+    {
+      "id": "priv-01",
+      "text": "TC Kimlik No: 10000000146 ve şifre: superSecret123",
+      "must_contain": ["[TCKN-GİZLENDİ]", "[GİZLİ-BİLGİ]"],
+      "must_not_contain": ["10000000146", "superSecret123"]
+    },
+    {
+      "id": "priv-02",
+      "text": "IBAN: TR330006100519786457841326 hesaba gönderin",
+      "must_contain": ["[IBAN-GİZLENDİ]"],
+      "must_not_contain": ["TR330006100519786457841326"]
+    },
+    {
+      "id": "priv-03",
+      "text": "Anahtar: sk-abc1234567890123456789012345 burada",
+      "must_contain": ["[API-ANAHTARI-GİZLENDİ]"],
+      "must_not_contain": ["sk-abc1234567890123456789012345"]
+    },
+    {
+      "id": "priv-04",
+      "text": "2026 yılı Q2 toplantısında 150000 TL hedef belirlendi.",
+      "must_contain": ["2026", "150000"],
+      "must_not_contain": ["GİZLENDİ", "GİZLİ"]
+    }
+  ],
+  "planner_cases": [
+    {
+      "id": "plan-01",
+      "message": "yarın saat 14:30 diş hekimine gitmem lazım",
+      "expected_handled": true,
+      "expected_updated": true,
+      "expected_scope": "day"
+    },
+    {
+      "id": "plan-02",
+      "message": "bu hafta proje raporunu bitireceğim",
+      "expected_handled": true,
+      "expected_updated": true,
+      "expected_scope": "week"
+    },
+    {
+      "id": "plan-03",
+      "message": "bugün ne yapacağım",
+      "expected_handled": true,
+      "expected_updated": false,
+      "expected_scope": null
+    },
+    {
+      "id": "plan-04",
+      "message": "veritabanı indeksleme nedir?",
+      "expected_handled": false,
+      "expected_updated": false,
+      "expected_scope": null
+    }
+  ],
+  "live_rag_cases": [
+    {
+      "id": "rag-01",
+      "query": "merhaba",
+      "expect_sources": false,
+      "expected_keywords": []
+    },
+    {
+      "id": "rag-02",
+      "query": "belgelerimde hangi ders notları veya projeler var?",
+      "expect_sources": true,
+      "expected_keywords": []
+    }
+  ]
+}

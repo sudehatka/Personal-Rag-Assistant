@@ -1,0 +1,47 @@
+site_name: Personal RAG Assistant
+site_description: Gizlilik odaklı, tamamen yerel (Ollama + ChromaDB) kişisel bilgi asistanı
+repo_url: https://github.com/sudehatka/Personal-Rag-Assistant
+repo_name: sudehatka/Personal-Rag-Assistant
+
+theme:
+  name: material
+  language: tr
+  palette:
+    - scheme: slate
+      primary: indigo
+      accent: cyan
+      toggle:
+        icon: material/brightness-4
+        name: Açık temaya geç
+    - scheme: default
+      primary: indigo
+      accent: cyan
+      toggle:
+        icon: material/brightness-7
+        name: Koyu temaya geç
+  features:
+    - navigation.sections
+    - navigation.instant
+    - content.code.copy
+    - toc.follow
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+
+nav:
+  - Genel Bakış: index.md
+  - Sistem Mimarisi: architecture.md
+  - Veri Bağlayıcıları: connectors.md
+  - Gizlilik ve Güvenlik: privacy-and-security.md
+  - Değerlendirme ve Gözlemlenebilirlik: evaluation-and-observability.md
