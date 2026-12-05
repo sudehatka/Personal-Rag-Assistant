@@ -1,0 +1,500 @@
+"""Outlook (Microsoft Graph API + MSAL Device Code Flow) için modüler RAG connector.
+
+Yerel MSAL token önbelleği (./data/outlook/token_cache.bin) ile bir kez giriş yaptıktan
+sonra yeniden kod girmeden Microsoft Graph /me/messages üzerinden e-postaları çeker,
+HTML içeriklerini BeautifulSoup ile temizler ve standart RAG Document nesnelerine çevirir.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+from functools import lru_cache
+from typing import Any
+
+import httpx
+import msal
+from bs4 import BeautifulSoup
+
+from app.connectors.base import BaseConnector, ParsedContent, RawRecord
+from app.core.config import Settings, settings
+from app.models.schemas import OutlookAuthStartResponse, OutlookStatusResponse
+
+logger = logging.getLogger(__name__)
+
+GRAPH_MESSAGES_URL = "https://graph.microsoft.com/v1.0/me/messages"
+
+
+def html_to_clean_text(html_content: str) -> str:
+    """HTML e-posta gövdesindeki script/style etiketlerini silip okunabilir temiz metne çevirir."""
+    if not html_content:
+        return ""
+
+    soup = BeautifulSoup(html_content, "html.parser")
+    for tag in soup(["script", "style", "head", "title", "meta", "noscript"]):
+        tag.decompose()
+
+    # Satır sonlarını koruyarak metni çıkar
+    raw_text = soup.get_text(separator="\n")
+
+    cleaned_lines: list[str] = []
+    for line in raw_text.splitlines():
+        normalized = re.sub(r"[ \t\u00a0]+", " ", line).strip()
+        if normalized:
+            cleaned_lines.append(normalized)
+        elif cleaned_lines and cleaned_lines[-1] != "":
+            cleaned_lines.append("")
+
+    return "\n".join(cleaned_lines).strip()
+
+
+def _format_email_address(recipient_obj: dict[str, Any] | None) -> str:
+    """Microsoft Graph emailAddress nesnesini 'Ad Soyad <adres>' biçimine çevirir."""
+    if not isinstance(recipient_obj, dict):
+        return ""
+    addr_obj = recipient_obj.get("emailAddress") or {}
+    if not isinstance(addr_obj, dict):
+        return ""
+    name = str(addr_obj.get("name") or "").strip()
+    address = str(addr_obj.get("address") or "").strip()
+    if name and address and name.lower() != address.lower():
+        return f"{name} <{address}>"
+    return address or name
+
+
+def _build_email_filename(subject: str, message_id: str) -> str:
+    """E-posta konusu ve kısa kimliğinden okunabilir, kaynakça dostu bir başlık üretir."""
+    clean_subject = re.sub(r"\s+", " ", subject).strip() or "(Konusuz E-posta)"
+    if len(clean_subject) > 76:
+        clean_subject = clean_subject[:73].rstrip() + "..."
+    short_id = message_id[-8:] if message_id else ""
+    return f"{clean_subject} [{short_id}]" if short_id else clean_subject
+
+
+class OutlookConnector(BaseConnector):
+    """Microsoft Graph API üzerinden Outlook e-postalarını çeken ve ayrıştıran connector."""
+
+    source_type: str = "outlook"
+
+    def __init__(self, app_settings: Settings = settings) -> None:
+        self._settings = app_settings
+        self._settings.ensure_directories()
+        self._lock = threading.Lock()
+        self._auth_in_progress = False
+        self._last_auth_error: str | None = None
+        self._pending_flow: dict[str, Any] | None = None
+
+    # ------------------------------------------------------------------
+    # Yapılandırma ve Yerel Token Önbelleği Yönetimi
+    # ------------------------------------------------------------------
+
+    def get_client_id(self) -> str:
+        """Client ID'yi öncelik sırasıyla ./data/outlook/config.json ve Settings'ten okur."""
+        config_path = self._settings.outlook_config_path
+        if config_path.exists():
+            try:
+                data = json.loads(config_path.read_text(encoding="utf-8"))
+                saved_id = str(data.get("client_id", "")).strip()
+                if saved_id:
+                    return saved_id
+            except Exception as exc:
+                logger.warning("Outlook config.json okunamadı: %s", exc)
+        return self._settings.OUTLOOK_CLIENT_ID.strip()
+
+    def save_client_id(self, client_id: str) -> str:
+        """Verilen Client ID'yi ./data/outlook/config.json içine kalıcı olarak kaydeder."""
+        cleaned = client_id.strip()
+        if not cleaned:
+            return self.get_client_id()
+        self._settings.ensure_directories()
+        payload = {"client_id": cleaned}
+        self._settings.outlook_config_path.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return cleaned
+
+    def _load_token_cache(self) -> msal.SerializableTokenCache:
+        """Yerel ./data/outlook/token_cache.bin dosyasından MSAL token önbelleğini yükler."""
+        cache = msal.SerializableTokenCache()
+        cache_path = self._settings.outlook_token_cache_path
+        if cache_path.exists():
+            try:
+                cache.deserialize(cache_path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                logger.warning("Outlook token önbelleği okunamadı, sıfırlanıyor: %s", exc)
+        return cache
+
+    def _persist_token_cache(self, cache: msal.SerializableTokenCache) -> None:
+        """Değişiklik varsa MSAL token önbelleğini diske güvenli biçimde yazar."""
+        if not cache.has_state_changed:
+            return
+        self._settings.ensure_directories()
+        cache_path = self._settings.outlook_token_cache_path
+        temp_path = cache_path.with_suffix(".tmp")
+        temp_path.write_text(cache.serialize(), encoding="utf-8")
+        temp_path.replace(cache_path)
+
+    def _build_msal_app(
+        self,
+        client_id: str,
+        cache: msal.SerializableTokenCache,
+    ) -> msal.PublicClientApplication:
+        return msal.PublicClientApplication(
+            client_id=client_id,
+            authority=self._settings.OUTLOOK_AUTHORITY,
+            token_cache=cache,
+        )
+
+    def get_status(self) -> OutlookStatusResponse:
+        """Mevcut Outlook kimlik doğrulama ve kayıtlı hesap durumunu döner."""
+        with self._lock:
+            client_id = self.get_client_id()
+            auth_in_progress = self._auth_in_progress
+            last_error = self._last_auth_error
+
+            if not client_id:
+                return OutlookStatusResponse(
+                    connected=False,
+                    auth_in_progress=False,
+                    client_id="",
+                    client_id_configured=False,
+                    error=last_error,
+                )
+
+            cache = self._load_token_cache()
+            account_username: str | None = None
+            account_name: str | None = None
+            connected = False
+
+            try:
+                msal_app = self._build_msal_app(client_id, cache)
+                accounts = msal_app.get_accounts()
+                if accounts:
+                    account = accounts[0]
+                    account_username = account.get("username")
+                    account_name = account.get("name")
+                    result = msal_app.acquire_token_silent(
+                        scopes=list(self._settings.OUTLOOK_SCOPES),
+                        account=account,
+                    )
+                    if result and "access_token" in result:
+                        self._persist_token_cache(cache)
+                        connected = True
+                        last_error = None
+            except Exception as exc:
+                logger.warning("Outlook durum kontrolü uyarısı: %s", exc)
+                if not last_error:
+                    last_error = str(exc)
+
+            return OutlookStatusResponse(
+                connected=connected,
+                auth_in_progress=auth_in_progress,
+                client_id=client_id,
+                client_id_configured=bool(client_id),
+                account_username=account_username,
+                account_name=account_name,
+                error=last_error,
+            )
+
+    def start_device_flow(self, client_id: str | None = None) -> OutlookAuthStartResponse:
+        """MSAL Device Code Flow başlatır ve token alımını arka plan thread'inde tamamlar."""
+        resolved_client_id = (
+            self.save_client_id(client_id)
+            if client_id and client_id.strip()
+            else self.get_client_id()
+        )
+        if not resolved_client_id:
+            raise ValueError("Geçerli bir Outlook Client ID sağlanmalıdır.")
+
+        # Önce mevcut önbellekte geçerli oturum var mı kontrol et
+        current_status = self.get_status()
+        if current_status.connected and current_status.client_id == resolved_client_id:
+            return OutlookAuthStartResponse(
+                status="already_connected",
+                message=(
+                    f"Outlook hesabı ({current_status.account_username or 'kayıtlı hesap'}) "
+                    "zaten bağlı."
+                ),
+                client_id=resolved_client_id,
+            )
+
+        with self._lock:
+            cache = self._load_token_cache()
+            msal_app = self._build_msal_app(resolved_client_id, cache)
+            flow = msal_app.initiate_device_flow(
+                scopes=list(self._settings.OUTLOOK_SCOPES)
+            )
+            if "user_code" not in flow:
+                err_desc = flow.get("error_description") or flow.get("error") or str(flow)
+                self._last_auth_error = err_desc
+                raise RuntimeError(f"Microsoft Device Code akışı başlatılamadı: {err_desc}")
+
+            self._auth_in_progress = True
+            self._last_auth_error = None
+            self._pending_flow = flow
+
+        # Token alımını bloke etmeden arka plan iş parçacığında tamamla
+        worker = threading.Thread(
+            target=self._complete_device_flow_background,
+            args=(resolved_client_id, flow),
+            daemon=True,
+            name="outlook-device-flow",
+        )
+        worker.start()
+
+        return OutlookAuthStartResponse(
+            status="pending",
+            user_code=str(flow.get("user_code", "")),
+            verification_uri=str(
+                flow.get("verification_uri") or "https://microsoft.com/devicelogin"
+            ),
+            expires_in=int(flow["expires_in"]) if flow.get("expires_in") else None,
+            interval=int(flow["interval"]) if flow.get("interval") else None,
+            message=str(flow.get("message") or "Lütfen tarayıcıda kodu girerek oturum açın."),
+            client_id=resolved_client_id,
+        )
+
+    def _complete_device_flow_background(
+        self,
+        client_id: str,
+        flow: dict[str, Any],
+    ) -> None:
+        """Kullanıcı tarayıcıda kodu onaylayana kadar MSAL token beklemesini yürütür."""
+        try:
+            cache = self._load_token_cache()
+            msal_app = self._build_msal_app(client_id, cache)
+            result = msal_app.acquire_token_by_device_flow(flow)
+
+            with self._lock:
+                if "access_token" in result:
+                    self._persist_token_cache(cache)
+                    self._last_auth_error = None
+                    logger.info("Outlook Device Code kimlik doğrulaması başarıyla tamamlandı.")
+                else:
+                    err = (
+                        result.get("error_description")
+                        or result.get("error")
+                        or "Oturum açma tamamlanamadı."
+                    )
+                    self._last_auth_error = str(err)
+                    logger.warning("Outlook Device Code doğrulaması başarısız: %s", err)
+        except Exception as exc:
+            logger.exception("Outlook Device Code arka plan hatası: %s", exc)
+            with self._lock:
+                self._last_auth_error = str(exc)
+        finally:
+            with self._lock:
+                self._auth_in_progress = False
+                self._pending_flow = None
+
+    def get_access_token(self) -> str:
+        """Yerel önbellekten geçerli bir Microsoft Graph access token döner."""
+        with self._lock:
+            client_id = self.get_client_id()
+            if not client_id:
+                raise PermissionError("Outlook Client ID tanımlı değil.")
+
+            cache = self._load_token_cache()
+            msal_app = self._build_msal_app(client_id, cache)
+            accounts = msal_app.get_accounts()
+            if not accounts:
+                raise PermissionError(
+                    "Aktif Outlook oturumu bulunamadı. Lütfen önce Microsoft ile bağlanın."
+                )
+
+            result = msal_app.acquire_token_silent(
+                scopes=list(self._settings.OUTLOOK_SCOPES),
+                account=accounts[0],
+            )
+            if not result or "access_token" not in result:
+                raise PermissionError(
+                    "Outlook oturumunun süresi dolmuş veya yenilenemedi. "
+                    "Lütfen yeniden giriş yapın."
+                )
+
+            self._persist_token_cache(cache)
+            return str(result["access_token"])
+
+    # ------------------------------------------------------------------
+    # BaseConnector: fetch -> parse -> to_documents
+    # ------------------------------------------------------------------
+
+    def fetch(
+        self,
+        limit: int = 25,
+        category: str | None = None,
+        query: str | None = None,
+        access_token: str | None = None,
+        messages: list[dict[str, Any]] | None = None,
+    ) -> list[RawRecord]:
+        """Microsoft Graph /me/messages üzerinden son N (veya aramayla eşleşen) e-postayı çeker."""
+        resolved_category = (category or "").strip() or self._settings.OUTLOOK_DEFAULT_CATEGORY
+        raw_messages = (
+            messages[:limit]
+            if messages is not None
+            else self._fetch_graph_messages(limit=limit, query=query, access_token=access_token)
+        )
+
+        records: list[RawRecord] = []
+        now_iso = self.utc_now_iso()
+
+        for msg in raw_messages:
+            if not isinstance(msg, dict):
+                continue
+
+            msg_id = str(msg.get("id") or "").strip()
+            subject = str(msg.get("subject") or "").strip() or "(Konusuz E-posta)"
+            received_at = str(msg.get("receivedDateTime") or "").strip()
+            body_obj = msg.get("body") or {}
+            raw_body = (
+                str(body_obj.get("content") or "")
+                if isinstance(body_obj, dict)
+                else str(body_obj or "")
+            )
+            body_preview = str(msg.get("bodyPreview") or "")
+
+            # E-posta bazlı kararlı SHA-256 özeti (tekrar senkronizasyonda deduplication sağlar)
+            hash_basis = f"{msg_id}|{received_at}|{subject}|{raw_body or body_preview}"
+            content_hash = self.compute_sha256(hash_basis.encode("utf-8"))
+            filename = _build_email_filename(subject, msg_id)
+
+            records.append(
+                RawRecord(
+                    payload=msg,
+                    filename=filename,
+                    category=resolved_category,
+                    content_hash=content_hash,
+                    upload_date=received_at or now_iso,
+                    extra_metadata={
+                        "email_id": msg_id,
+                        "received_date": received_at,
+                    },
+                )
+            )
+
+        return records
+
+    def _fetch_graph_messages(
+        self,
+        limit: int,
+        query: str | None = None,
+        access_token: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Microsoft Graph /me/messages endpoint'inden sayfalama ve arama destekli e-posta listesi alır."""
+        token = access_token or self.get_access_token()
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            "Prefer": 'outlook.body-content-type="html"',
+        }
+        params: dict[str, Any] = {
+            "$top": min(limit, 50),
+            "$select": "id,subject,from,toRecipients,receivedDateTime,body,bodyPreview,webLink",
+        }
+        cleaned_query = (query or "").strip()
+        if cleaned_query:
+            escaped = cleaned_query.replace('"', "")
+            params["$search"] = f'"{escaped}"'
+            headers["ConsistencyLevel"] = "eventual"
+        else:
+            params["$orderby"] = "receivedDateTime desc"
+
+        collected: list[dict[str, Any]] = []
+        next_url: str | None = GRAPH_MESSAGES_URL
+
+        with httpx.Client(timeout=20.0) as client:
+            while next_url and len(collected) < limit:
+                response = client.get(
+                    next_url,
+                    headers=headers,
+                    params=params if next_url == GRAPH_MESSAGES_URL else None,
+                )
+                if response.status_code == 401:
+                    raise PermissionError(
+                        "Microsoft Graph yetkilendirmesi reddedildi (401). "
+                        "Lütfen Outlook bağlantısını yenileyin."
+                    )
+                response.raise_for_status()
+                data = response.json()
+                batch = data.get("value") or []
+                if isinstance(batch, list):
+                    collected.extend(batch)
+                next_url = data.get("@odata.nextLink")
+
+        return collected[:limit]
+
+    def parse(self, raw_records: list[RawRecord]) -> list[ParsedContent]:
+        """Ham Microsoft Graph e-postalarının HTML gövdesini temizleyip metin bloklarına çevirir."""
+        parsed_items: list[ParsedContent] = []
+
+        for record in raw_records:
+            msg: dict[str, Any] = record.payload or {}
+            subject = str(msg.get("subject") or "").strip() or "(Konusuz E-posta)"
+            sender = _format_email_address(msg.get("from"))
+            received_at = str(msg.get("receivedDateTime") or "").strip()
+
+            to_list = msg.get("toRecipients") or []
+            recipients = [
+                formatted
+                for item in to_list
+                if (formatted := _format_email_address(item))
+            ]
+
+            body_obj = msg.get("body") or {}
+            content_type = (
+                str(body_obj.get("contentType") or "").lower()
+                if isinstance(body_obj, dict)
+                else ""
+            )
+            raw_content = (
+                str(body_obj.get("content") or "")
+                if isinstance(body_obj, dict)
+                else str(body_obj or "")
+            )
+
+            if content_type == "html" or ("<" in raw_content and ">" in raw_content):
+                body_text = html_to_clean_text(raw_content)
+            else:
+                body_text = raw_content.strip()
+
+            if not body_text:
+                body_text = str(msg.get("bodyPreview") or "").strip()
+
+            lines = [
+                "[Outlook E-posta]",
+                f"Konu: {subject}",
+            ]
+            if sender:
+                lines.append(f"Gönderen: {sender}")
+            if recipients:
+                lines.append(f"Alıcılar: {', '.join(recipients)}")
+            if received_at:
+                lines.append(f"Tarih: {received_at}")
+            if body_text:
+                lines.append(f"\nİçerik:\n{body_text}")
+
+            extra = dict(record.extra_metadata)
+            if sender:
+                extra["sender"] = sender
+
+            parsed_items.append(
+                ParsedContent(
+                    text="\n".join(lines).strip(),
+                    filename=record.filename,
+                    category=record.category,
+                    content_hash=record.content_hash,
+                    upload_date=record.upload_date,
+                    extra_metadata=extra,
+                )
+            )
+
+        return parsed_items
+
+
+@lru_cache
+def get_outlook_connector() -> OutlookConnector:
+    """Paylaşılan OutlookConnector tekil örneğini döner."""
+    return OutlookConnector()

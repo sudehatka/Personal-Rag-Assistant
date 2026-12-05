@@ -1,0 +1,36 @@
+# Google / Microsoft OAuth kimlik bilgileri ve yerel tokenlar
+credentials.json
+token.json
+**/credentials.json
+**/token.json
+**/token_cache.bin
+
+# Ortam değişkenleri
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env.local
+
+# Python / Backend
+backend/.venv/
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Yerel kullanıcı verileri ve vektör veritabanı
+backend/chroma_db/*
+!backend/chroma_db/.gitkeep
+backend/data/*
+!backend/data/.gitkeep
+
+# Next.js / Frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/tsconfig.tsbuildinfo
+
+# OS / IDE / Arşivler
+.DS_Store
+Thumbs.db
+*.zip
