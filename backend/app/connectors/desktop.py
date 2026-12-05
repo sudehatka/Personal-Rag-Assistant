@@ -1,0 +1,552 @@
+"""Masaüstü ve seçili yerel klasörleri gerçek zamanlı izleyen & indeksleyen connector.
+
+Özellikler:
+- Windows aktif Masaüstü klasörünü (OneDrive/Masaüstü dahil) otomatik algılar.
+- PDF, DOCX, PPTX, XLSX, TXT, MD ve CSV belgelerini kopyalamadan doğrudan yerinden okur.
+- `watchfiles` ile arka planda gerçek zamanlı izleme yapar; Masaüstüne yeni belge atıldığında
+  saniyeler içinde otomatik indeksler.
+- SHA-256 tekrar önleme ve isteğe bağlı PII (hassas veri) maskeleme destekler.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import logging
+import os
+import queue
+import threading
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from langchain_core.documents import Document
+from watchfiles import Change, watch
+
+from app.connectors.local_file import LocalFileConnector
+from app.core.config import Settings, settings
+from app.core.privacy import redact_sensitive_text
+from app.rag.vector_store import get_vector_store_manager
+
+logger = logging.getLogger(__name__)
+
+# Geçici/sistem dosyalarını atlamak için önek/uzantı kuralları
+_IGNORED_PREFIXES = ("~$", ".", "__")
+_IGNORED_DIR_NAMES = {
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".next",
+    "$recycle.bin",
+}
+
+
+def detect_default_desktop_path() -> Path:
+    """İşletim sisteminin aktif Masaüstü klasörünü (OneDrive yönlendirmesi dahil) bulur."""
+    if os.name == "nt":
+        try:
+            buf = ctypes.create_unicode_buffer(260)
+            # CSIDL_DESKTOPDIRECTORY = 0x0010
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 0x0010, None, 0, buf) == 0:
+                candidate = Path(buf.value)
+                if candidate.exists() and candidate.is_dir():
+                    return candidate
+        except Exception:
+            pass
+
+    home = Path.home()
+    for candidate in (
+        home / "OneDrive" / "Masaüstü",
+        home / "OneDrive" / "Desktop",
+        home / "Desktop",
+        home / "Masaüstü",
+    ):
+        if candidate.exists() and candidate.is_dir():
+            return candidate
+    return home / "Desktop"
+
+
+class DesktopFolderConnector(LocalFileConnector):
+    """Masaüstü ve izlenen klasörlerdeki belgeleri `source_type='desktop'` ile ayrıştıran connector."""
+
+    source_type: str = "desktop"
+
+
+class DesktopWatcherService:
+    """Seçili klasörleri (varsayılan: Masaüstü) tarayan ve gerçek zamanlı izleyen servis."""
+
+    def __init__(self, app_settings: Settings = settings) -> None:
+        self._settings = app_settings
+        self._settings.ensure_directories()
+        self._connector = DesktopFolderConnector()
+        self._lock = threading.RLock()
+        self._sync_lock = threading.Lock()
+
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._subscribers: list[queue.Queue[dict[str, Any]]] = []
+        self._sub_lock = threading.Lock()
+
+        self._config: dict[str, Any] = self._load_config()
+        self._seen_files: dict[str, list[int]] = self._load_seen_files()
+        self._last_sync_at: str | None = None
+        self._last_indexed_file: str | None = None
+        self._last_error: str | None = None
+
+    # ------------------------------------------------------------------
+    # Yapılandırma
+    # ------------------------------------------------------------------
+
+    def _default_config(self) -> dict[str, Any]:
+        desktop = detect_default_desktop_path()
+        return {
+            "folders": [str(desktop)],
+            "auto_watch": True,
+            "recursive": True,
+            "category": self._settings.DESKTOP_DEFAULT_CATEGORY,
+            "redact_pii": True,
+        }
+
+    def _load_config(self) -> dict[str, Any]:
+        cfg_path = self._settings.desktop_config_path
+        default_cfg = self._default_config()
+        if not cfg_path.exists():
+            self._save_config_unlocked(default_cfg)
+            return default_cfg
+        try:
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return default_cfg
+            folders = raw.get("folders")
+            if not isinstance(folders, list) or not folders:
+                folders = default_cfg["folders"]
+            return {
+                "folders": [str(f).strip() for f in folders if str(f).strip()],
+                "auto_watch": bool(raw.get("auto_watch", True)),
+                "recursive": bool(raw.get("recursive", True)),
+                "category": str(raw.get("category") or self._settings.DESKTOP_DEFAULT_CATEGORY).strip()
+                or self._settings.DESKTOP_DEFAULT_CATEGORY,
+                "redact_pii": bool(raw.get("redact_pii", True)),
+            }
+        except Exception as exc:
+            logger.warning("Desktop yapılandırması okunamadı, varsayılan kullanılıyor: %s", exc)
+            return default_cfg
+
+    def _save_config_unlocked(self, cfg: dict[str, Any]) -> None:
+        self._settings.ensure_directories()
+        cfg_path = self._settings.desktop_config_path
+        tmp_path = cfg_path.with_suffix(".tmp")
+        tmp_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp_path.replace(cfg_path)
+
+    @property
+    def _seen_files_path(self) -> Path:
+        return self._settings.desktop_data_dir / "seen_files.json"
+
+    def _load_seen_files(self) -> dict[str, list[int]]:
+        path = self._seen_files_path
+        if not path.exists():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return {
+                    str(k): [int(v[0]), int(v[1])]
+                    for k, v in raw.items()
+                    if isinstance(v, list) and len(v) == 2
+                }
+        except Exception:
+            pass
+        return {}
+
+    def _save_seen_files(self) -> None:
+        try:
+            self._settings.ensure_directories()
+            tmp = self._seen_files_path.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps(self._seen_files, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            tmp.replace(self._seen_files_path)
+        except Exception:
+            pass
+
+    def subscribe(self) -> queue.Queue[dict[str, Any]]:
+        """Gerçek zamanlı indeksleme olayları için yeni bir dinleyici kuyruğu kaydeder."""
+        q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=64)
+        with self._sub_lock:
+            self._subscribers.append(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue[dict[str, Any]]) -> None:
+        with self._sub_lock:
+            if q in self._subscribers:
+                self._subscribers.remove(q)
+
+    def _emit_event(self, event: dict[str, Any]) -> None:
+        with self._sub_lock:
+            subscribers = list(self._subscribers)
+        for q in subscribers:
+            try:
+                q.put_nowait(event)
+            except queue.Full:
+                pass
+
+    def get_status(self) -> dict[str, Any]:
+        with self._lock:
+            folders = list(self._config["folders"])
+            existing_folders = [f for f in folders if Path(f).exists() and Path(f).is_dir()]
+            return {
+                "folders": folders,
+                "existing_folders": existing_folders,
+                "auto_watch": bool(self._config["auto_watch"]),
+                "watcher_running": bool(self._thread and self._thread.is_alive()),
+                "recursive": bool(self._config["recursive"]),
+                "category": str(self._config["category"]),
+                "redact_pii": bool(self._config["redact_pii"]),
+                "supported_extensions": list(self._settings.ALLOWED_EXTENSIONS),
+                "last_sync_at": self._last_sync_at,
+                "last_indexed_file": self._last_indexed_file,
+                "last_error": self._last_error,
+            }
+
+    def update_config(
+        self,
+        *,
+        folders: list[str] | None = None,
+        auto_watch: bool | None = None,
+        recursive: bool | None = None,
+        category: str | None = None,
+        redact_pii: bool | None = None,
+    ) -> dict[str, Any]:
+        restart_needed = False
+        with self._lock:
+            cfg = dict(self._config)
+            if folders is not None:
+                cleaned: list[str] = []
+                for raw in folders:
+                    p = Path(raw.strip()).expanduser()
+                    if not p.exists() or not p.is_dir():
+                        raise ValueError(f"Klasör bulunamadı: {raw}")
+                    resolved = str(p.resolve())
+                    if resolved not in cleaned:
+                        cleaned.append(resolved)
+                if not cleaned:
+                    raise ValueError("En az bir geçerli klasör seçilmelidir.")
+                if cleaned != cfg["folders"]:
+                    cfg["folders"] = cleaned
+                    restart_needed = True
+
+            if auto_watch is not None and bool(auto_watch) != cfg["auto_watch"]:
+                cfg["auto_watch"] = bool(auto_watch)
+                restart_needed = True
+            if recursive is not None and bool(recursive) != cfg["recursive"]:
+                cfg["recursive"] = bool(recursive)
+                restart_needed = True
+            if category is not None and category.strip():
+                cfg["category"] = category.strip()
+            if redact_pii is not None:
+                cfg["redact_pii"] = bool(redact_pii)
+
+            self._config = cfg
+            self._save_config_unlocked(cfg)
+
+        if restart_needed:
+            self.stop_watcher()
+            if self._config["auto_watch"]:
+                self.start_watcher()
+
+        return self.get_status()
+
+    # ------------------------------------------------------------------
+    # Dosya Filtreleme ve Tekil İndeksleme
+    # ------------------------------------------------------------------
+
+    def _is_eligible_file(self, path: Path) -> bool:
+        if not path.is_file():
+            return False
+        name = path.name
+        if not name or name.startswith(_IGNORED_PREFIXES):
+            return False
+        if path.suffix.lower() not in self._settings.ALLOWED_EXTENSIONS:
+            return False
+        for part in path.parts[:-1]:
+            if part.lower() in _IGNORED_DIR_NAMES:
+                return False
+        return True
+
+    def _iter_folder_files(self, folder: Path, recursive: bool) -> list[Path]:
+        results: list[Path] = []
+        if not folder.exists() or not folder.is_dir():
+            return results
+
+        if recursive:
+            for root, dirs, files in os.walk(folder):
+                dirs[:] = [
+                    d
+                    for d in dirs
+                    if not d.startswith(".") and d.lower() not in _IGNORED_DIR_NAMES
+                ]
+                root_path = Path(root)
+                for fname in files:
+                    fpath = root_path / fname
+                    if self._is_eligible_file(fpath):
+                        results.append(fpath)
+        else:
+            for fpath in folder.iterdir():
+                if self._is_eligible_file(fpath):
+                    results.append(fpath)
+
+        return sorted(results, key=lambda p: p.stat().st_mtime, reverse=True)
+
+    def index_single_file(
+        self,
+        file_path: Path,
+        *,
+        category: str | None = None,
+        redact_pii: bool | None = None,
+    ) -> tuple[str, int, int]:
+        """Tek bir yerel dosyayı indeksler.
+
+        Returns:
+            (status, chunks_added, redactions_count)
+            status: 'indexed' | 'duplicate' | 'skipped'
+        """
+        if not self._is_eligible_file(file_path):
+            return "skipped", 0, 0
+
+        try:
+            stat = file_path.stat()
+        except OSError:
+            return "skipped", 0, 0
+
+        max_bytes = self._settings.DESKTOP_MAX_FILE_MB * 1024 * 1024
+        if stat.st_size <= 0 or stat.st_size > max_bytes:
+            return "skipped", 0, 0
+
+        # Değişmemiş dosyaları diskten tekrar okumadan anında atla (sıfır I/O yükü)
+        cache_key = str(file_path)
+        sig = [int(stat.st_mtime_ns), int(stat.st_size)]
+        with self._lock:
+            if self._seen_files.get(cache_key) == sig:
+                return "duplicate", 0, 0
+
+        with self._lock:
+            resolved_cat = (category or self._config["category"]).strip() or self._settings.DESKTOP_DEFAULT_CATEGORY
+            use_redaction = self._config["redact_pii"] if redact_pii is None else bool(redact_pii)
+
+        try:
+            raw_bytes = file_path.read_bytes()
+        except OSError:
+            return "skipped", 0, 0
+
+        if not raw_bytes:
+            return "skipped", 0, 0
+
+        content_hash = DesktopFolderConnector.compute_sha256(raw_bytes)
+        manager = get_vector_store_manager()
+        if manager.has_content_hash(content_hash):
+            with self._lock:
+                self._seen_files[cache_key] = sig
+            return "duplicate", 0, 0
+
+        mtime_iso = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        try:
+            documents = self._connector.load(
+                file_path=file_path,
+                category=resolved_cat,
+                filename=file_path.name,
+                content_hash=content_hash,
+                upload_date=mtime_iso,
+                extra_metadata={
+                    "folder_name": file_path.parent.name,
+                    "pii_redacted": use_redaction,
+                },
+            )
+        except ValueError:
+            return "skipped", 0, 0
+
+        redactions = 0
+        final_docs: list[Document] = []
+        for doc in documents:
+            text = doc.page_content
+            if use_redaction:
+                res = redact_sensitive_text(text)
+                text = res.text
+                redactions += res.total_redactions
+            final_docs.append(Document(page_content=text, metadata=dict(doc.metadata)))
+
+        indexed, chunks_added = manager.add_documents(final_docs)
+        if not indexed:
+            return "duplicate", 0, 0
+
+        with self._lock:
+            self._seen_files[cache_key] = sig
+            self._last_sync_at = datetime.now(timezone.utc).isoformat()
+            self._last_indexed_file = file_path.name
+            self._last_error = None
+        self._save_seen_files()
+
+        self._emit_event(
+            {
+                "type": "indexed",
+                "filename": file_path.name,
+                "category": resolved_cat,
+                "chunks": chunks_added,
+            }
+        )
+
+        return "indexed", chunks_added, redactions
+
+    def sync_now(
+        self,
+        *,
+        category: str | None = None,
+        redact_pii: bool | None = None,
+    ) -> dict[str, Any]:
+        """İzlenen tüm klasörleri tarayıp yeni veya güncellenmiş belgeleri indeksler."""
+        with self._sync_lock:
+            with self._lock:
+                folders = [Path(f) for f in self._config["folders"]]
+                recursive = bool(self._config["recursive"])
+                resolved_cat = (category or self._config["category"]).strip() or self._settings.DESKTOP_DEFAULT_CATEGORY
+                use_redaction = self._config["redact_pii"] if redact_pii is None else bool(redact_pii)
+
+            scanned = 0
+            indexed_count = 0
+            duplicate_count = 0
+            skipped_count = 0
+            redacted_items_count = 0
+            total_chunks = 0
+
+            for folder in folders:
+                files = self._iter_folder_files(folder, recursive=recursive)
+                for fpath in files:
+                    scanned += 1
+                    try:
+                        st, chunks, redactions = self.index_single_file(
+                            fpath,
+                            category=resolved_cat,
+                            redact_pii=use_redaction,
+                        )
+                        if st == "indexed":
+                            indexed_count += 1
+                            total_chunks += chunks
+                            if redactions > 0:
+                                redacted_items_count += 1
+                        elif st == "duplicate":
+                            duplicate_count += 1
+                        else:
+                            skipped_count += 1
+                    except Exception as exc:
+                        logger.warning("Masaüstü dosyası indekslenemedi (%s): %s", fpath.name, type(exc).__name__)
+                        skipped_count += 1
+
+            with self._lock:
+                self._last_sync_at = datetime.now(timezone.utc).isoformat()
+            self._save_seen_files()
+
+            if indexed_count == 0:
+                msg = (
+                    "Masaüstünde desteklenen yeni belge bulunamadı."
+                    if scanned == 0
+                    else f"{scanned} belge kontrol edildi; tümü zaten güncel."
+                )
+                status_val = "no_new_files"
+            else:
+                notes: list[str] = []
+                if duplicate_count:
+                    notes.append(f"{duplicate_count} mevcut atlandı")
+                if redacted_items_count:
+                    notes.append(f"{redacted_items_count} belgede hassas veri maskelendi")
+                suffix = f" ({', '.join(notes)})." if notes else "."
+                msg = f"{indexed_count} yeni masaüstü belgesi '{resolved_cat}' kategorisinde indekslendi{suffix}"
+                status_val = "synced"
+
+            return {
+                "status": status_val,
+                "message": msg,
+                "category": resolved_cat,
+                "source_type": DesktopFolderConnector.source_type,
+                "scanned_count": scanned,
+                "indexed_count": indexed_count,
+                "duplicate_count": duplicate_count,
+                "skipped_count": skipped_count,
+                "redacted_items_count": redacted_items_count,
+                "chunks_added": total_chunks,
+            }
+
+    # ------------------------------------------------------------------
+    # Gerçek Zamanlı Klasör İzleyici (Arka Plan Thread)
+    # ------------------------------------------------------------------
+
+    def start_watcher(self) -> None:
+        with self._lock:
+            if not self._config.get("auto_watch", True):
+                return
+            if self._thread and self._thread.is_alive():
+                return
+            watch_dirs = [f for f in self._config["folders"] if Path(f).exists() and Path(f).is_dir()]
+            if not watch_dirs:
+                return
+            self._stop_event.clear()
+            self._thread = threading.Thread(
+                target=self._watch_loop,
+                args=(watch_dirs,),
+                daemon=True,
+                name="desktop-folder-watcher",
+            )
+            self._thread.start()
+            logger.info("Masaüstü otomatik izleyici başlatıldı: %s", watch_dirs)
+
+    def stop_watcher(self) -> None:
+        self._stop_event.set()
+        thread = self._thread
+        if thread and thread.is_alive():
+            thread.join(timeout=2.0)
+        self._thread = None
+
+    def _watch_loop(self, watch_dirs: list[str]) -> None:
+        # Yeni eklenen veya güncellenen dosyaları gerçek zamanlı izle (açılışta CPU/disk yormadan)
+        try:
+            for changes in watch(
+                *watch_dirs,
+                stop_event=self._stop_event,
+                debounce=1500,
+                step=500,
+                recursive=bool(self._config.get("recursive", True)),
+            ):
+                if self._stop_event.is_set():
+                    break
+                for change_type, raw_path in changes:
+                    if change_type not in (Change.added, Change.modified):
+                        continue
+                    fpath = Path(raw_path)
+                    if not self._is_eligible_file(fpath):
+                        continue
+                    try:
+                        with self._sync_lock:
+                            st, chunks, _ = self.index_single_file(fpath)
+                        if st == "indexed":
+                            logger.info(
+                                "Masaüstüne eklenen belge otomatik indekslendi: %s (%d parça)",
+                                fpath.name,
+                                chunks,
+                            )
+                    except Exception as exc:
+                        with self._lock:
+                            self._last_error = f"{fpath.name}: {exc}"
+                        logger.warning("Otomatik indeksleme hatası (%s): %s", fpath.name, type(exc).__name__)
+        except Exception as exc:
+            with self._lock:
+                self._last_error = str(exc)
+            logger.warning("Masaüstü izleyici durdu: %s", exc)
+
+
+@lru_cache
+def get_desktop_watcher_service() -> DesktopWatcherService:
+    """Paylaşılan DesktopWatcherService tekil örneğini döner."""
+    return DesktopWatcherService()
