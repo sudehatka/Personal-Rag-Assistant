@@ -11,12 +11,15 @@ import json
 import logging
 import re
 import threading
+import time
+from collections.abc import Callable, Iterator
 from functools import lru_cache
 from typing import Any
 
 import httpx
 import msal
 from bs4 import BeautifulSoup
+from langchain_core.documents import Document
 
 from rag_assistant.connectors.base import BaseConnector, ParsedContent, RawRecord
 from rag_assistant.core.privacy import redact_sensitive_text
@@ -321,31 +324,26 @@ class OutlookConnector(BaseConnector):
     # BaseConnector: fetch -> parse -> to_documents
     # ------------------------------------------------------------------
 
-    def fetch(
+    def _messages_to_records(
         self,
-        limit: int = 25,
-        category: str | None = None,
-        query: str | None = None,
-        redact_pii: bool = True,
-        access_token: str | None = None,
-        messages: list[dict[str, Any]] | None = None,
-    ) -> list[RawRecord]:
-        """Microsoft Graph /me/messages üzerinden son N (veya aramayla eşleşen) e-postayı çeker."""
-        resolved_category = (category or "").strip() or self._settings.OUTLOOK_DEFAULT_CATEGORY
-        raw_messages = (
-            messages[:limit]
-            if messages is not None
-            else self._fetch_graph_messages(limit=limit, query=query, access_token=access_token)
-        )
-
+        raw_messages: list[dict[str, Any]],
+        *,
+        category: str,
+        redact_pii: bool,
+        known_ids: set[str],
+    ) -> tuple[list[RawRecord], int]:
         records: list[RawRecord] = []
         now_iso = self.utc_now_iso()
+        duplicates = 0
 
         for msg in raw_messages:
             if not isinstance(msg, dict):
                 continue
-
             msg_id = str(msg.get("id") or "").strip()
+            if msg_id and msg_id in known_ids:
+                duplicates += 1
+                continue
+
             subject = str(msg.get("subject") or "").strip() or "(Konusuz E-posta)"
             received_at = str(msg.get("receivedDateTime") or "").strip()
             body_obj = msg.get("body") or {}
@@ -356,7 +354,6 @@ class OutlookConnector(BaseConnector):
             )
             body_preview = str(msg.get("bodyPreview") or "")
 
-            # E-posta bazlı kararlı SHA-256 özeti (tekrar senkronizasyonda deduplication sağlar)
             hash_basis = f"{msg_id}|{received_at}|{subject}|{raw_body or body_preview}"
             content_hash = self.compute_sha256(hash_basis.encode("utf-8"))
             filename = _build_email_filename(subject, msg_id)
@@ -365,7 +362,7 @@ class OutlookConnector(BaseConnector):
                 RawRecord(
                     payload=msg,
                     filename=filename,
-                    category=resolved_category,
+                    category=category,
                     content_hash=content_hash,
                     upload_date=received_at or now_iso,
                     extra_metadata={
@@ -375,24 +372,52 @@ class OutlookConnector(BaseConnector):
                     },
                 )
             )
+        return records, duplicates
 
+    def fetch(
+        self,
+        limit: int | None = None,
+        category: str | None = None,
+        query: str | None = None,
+        redact_pii: bool = True,
+        existing_message_ids: set[str] | None = None,
+        access_token: str | None = None,
+        messages: list[dict[str, Any]] | None = None,
+    ) -> list[RawRecord]:
+        """Microsoft Graph /me/messages üzerinden sınırsız (limit=None/0) veya N e-postayı çeker."""
+        resolved_category = (category or "").strip() or self._settings.OUTLOOK_DEFAULT_CATEGORY
+        unlimited = limit is None or limit <= 0
+        raw_messages = (
+            (messages if unlimited else messages[: int(limit or 0)])
+            if messages is not None
+            else self._fetch_graph_messages(limit=limit, query=query, access_token=access_token)
+        )
+        records, _ = self._messages_to_records(
+            raw_messages,
+            category=resolved_category,
+            redact_pii=redact_pii,
+            known_ids=existing_message_ids or set(),
+        )
         return records
 
-    def _fetch_graph_messages(
+    def _iter_graph_pages(
         self,
-        limit: int,
+        limit: int | None,
         query: str | None = None,
         access_token: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Microsoft Graph /me/messages endpoint'inden sayfalama ve arama destekli e-posta listesi alır."""
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> Iterator[list[dict[str, Any]]]:
+        """Microsoft Graph /me/messages sayfalarini teker teker stream eder."""
         token = access_token or self.get_access_token()
+        unlimited = limit is None or limit <= 0
+        max_items = int(limit or 0)
         headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/json",
             "Prefer": 'outlook.body-content-type="html"',
         }
         params: dict[str, Any] = {
-            "$top": min(limit, 50),
+            "$top": 100 if unlimited else min(max_items, 100),
             "$select": "id,subject,from,toRecipients,receivedDateTime,body,bodyPreview,webLink",
         }
         cleaned_query = (query or "").strip()
@@ -403,16 +428,29 @@ class OutlookConnector(BaseConnector):
         else:
             params["$orderby"] = "receivedDateTime desc"
 
-        collected: list[dict[str, Any]] = []
+        fetched_total = 0
         next_url: str | None = GRAPH_MESSAGES_URL
 
-        with httpx.Client(timeout=20.0) as client:
-            while next_url and len(collected) < limit:
-                response = client.get(
-                    next_url,
-                    headers=headers,
-                    params=params if next_url == GRAPH_MESSAGES_URL else None,
-                )
+        with httpx.Client(timeout=30.0) as client:
+            while next_url and (unlimited or fetched_total < max_items):
+                if should_cancel and should_cancel():
+                    break
+                response = None
+                for attempt in range(5):
+                    response = client.get(
+                        next_url,
+                        headers=headers,
+                        params=params if next_url == GRAPH_MESSAGES_URL else None,
+                    )
+                    if response.status_code == 429:
+                        retry_after = float(
+                            response.headers.get("Retry-After") or (attempt + 1) * 2
+                        )
+                        time.sleep(min(retry_after, 15.0))
+                        continue
+                    break
+                if response is None:
+                    break
                 if response.status_code == 401:
                     raise PermissionError(
                         "Microsoft Graph yetkilendirmesi reddedildi (401). "
@@ -421,11 +459,99 @@ class OutlookConnector(BaseConnector):
                 response.raise_for_status()
                 data = response.json()
                 batch = data.get("value") or []
-                if isinstance(batch, list):
-                    collected.extend(batch)
+                if isinstance(batch, list) and batch:
+                    if not unlimited:
+                        remaining = max_items - fetched_total
+                        batch = batch[:remaining]
+                    fetched_total += len(batch)
+                    yield batch
+                else:
+                    break
                 next_url = data.get("@odata.nextLink")
 
-        return collected[:limit]
+    def iter_document_batches(
+        self,
+        *,
+        limit: int | None = None,
+        category: str | None = None,
+        query: str | None = None,
+        redact_pii: bool = True,
+        existing_message_ids: set[str] | None = None,
+        batch_size: int = 25,
+        access_token: str | None = None,
+        should_cancel: Callable[[], bool] | None = None,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
+    ) -> Iterator[list[Document]]:
+        """Outlook e-posta sayfalarini artirimli olarak okuyup batch_size boyutlu Document listeleri uretir."""
+        resolved_category = (category or "").strip() or self._settings.OUTLOOK_DEFAULT_CATEGORY
+        known_ids = set(existing_message_ids or set())
+        discovered = 0
+
+        for page in self._iter_graph_pages(
+            limit=limit,
+            query=query,
+            access_token=access_token,
+            should_cancel=should_cancel,
+        ):
+            if should_cancel and should_cancel():
+                break
+            discovered += len(page)
+            records, dupes = self._messages_to_records(
+                page,
+                category=resolved_category,
+                redact_pii=redact_pii,
+                known_ids=known_ids,
+            )
+            for rec in records:
+                eid = str(rec.extra_metadata.get("email_id") or "")
+                if eid:
+                    known_ids.add(eid)
+
+            if on_progress:
+                on_progress(
+                    {
+                        "phase": "fetch",
+                        "total_discovered": discovered,
+                        "duplicates_pre": dupes,
+                    }
+                )
+
+            if not records:
+                continue
+
+            for start in range(0, len(records), batch_size):
+                if should_cancel and should_cancel():
+                    break
+                sub_records = records[start : start + batch_size]
+                parsed = self.parse(sub_records)
+                docs = self.to_documents(parsed)
+                if on_progress:
+                    on_progress(
+                        {
+                            "phase": "index",
+                            "batch_fetched": len(sub_records),
+                            "batch_redacted": sum(
+                                1
+                                for p in parsed
+                                if int(p.extra_metadata.get("redaction_count", 0)) > 0
+                            ),
+                            "current_item": docs[0].metadata.get("filename", "") if docs else "",
+                        }
+                    )
+                if docs:
+                    yield docs
+
+    def _fetch_graph_messages(
+        self,
+        limit: int | None,
+        query: str | None = None,
+        access_token: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Microsoft Graph /me/messages endpoint'inden sınırsız sayfalama ve arama destekli liste alır."""
+        collected: list[dict[str, Any]] = []
+        for page in self._iter_graph_pages(limit=limit, query=query, access_token=access_token):
+            collected.extend(page)
+        return collected
 
     def parse(self, raw_records: list[RawRecord]) -> list[ParsedContent]:
         """Ham Microsoft Graph e-postalarının HTML gövdesini temizleyip metin bloklarına çevirir."""

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 
 from rag_assistant.core.settings import settings
@@ -12,6 +12,7 @@ from rag_assistant.rag.vector_store import get_vector_store_manager
 from rag_assistant.schemas import (
     SourceCategoryUpdateRequest,
     SourceCategoryUpdateResponse,
+    SourceContentResponse,
     SourceDeleteResponse,
     SourcesResponse,
     UploadResponse,
@@ -31,16 +32,44 @@ async def upload_file(
 
 
 @router.get("/sources", response_model=SourcesResponse, summary="Indekslenmis kaynaklari listele")
-async def list_sources() -> SourcesResponse:
+async def list_sources(
+    source_type: str | None = Query(default=None),
+    category: str | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=120),
+    offset: int = Query(default=0, ge=0),
+    limit: int | None = Query(default=None, ge=1, le=500),
+) -> SourcesResponse:
     manager = get_vector_store_manager()
     try:
-        return await run_in_threadpool(manager.list_sources)
+        return await run_in_threadpool(
+            manager.list_sources,
+            source_type=source_type,
+            category=category,
+            q=q,
+            offset=offset,
+            limit=limit,
+        )
     except Exception as exc:
         logger.exception("Kaynak listesi alinamadi: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Kaynaklar listelenirken hata oluştu: {exc}",
         ) from exc
+
+
+@router.get(
+    "/sources/{content_hash}/content",
+    response_model=SourceContentResponse,
+    summary="Bir kaynagin tam icerigini getir",
+)
+async def get_source_content(content_hash: str) -> SourceContentResponse:
+    manager = get_vector_store_manager()
+    data = await run_in_threadpool(manager.get_source_content, content_hash)
+    if data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Belge veya e-posta bulunamadı."
+        )
+    return SourceContentResponse(**data)
 
 
 @router.patch(

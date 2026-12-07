@@ -14,25 +14,27 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
 import {
   API_BASE_URL,
   ApiError,
+  cancelSyncJob,
   fetchGoogleStatus,
+  fetchSyncJob,
   startGoogleAuth,
+  startSyncJob,
 } from "@/lib/api";
 import {
   DEFAULT_CATEGORIES,
-  type GmailSyncRequest,
-  type GmailSyncResponse,
   type GoogleDisconnectRequest,
   type GoogleDisconnectResponse,
-  type GoogleDriveSyncRequest,
-  type GoogleDriveSyncResponse,
   type GoogleStatusResponse,
+  type SyncJobState,
 } from "@/lib/types";
+import { SyncJobProgressCard } from "./SyncJobProgressCard";
 
 export type GoogleModalTab = "gmail" | "google_drive";
 
@@ -45,10 +47,7 @@ interface GoogleConnectModalProps {
   isDisconnecting: boolean;
   onClose: () => void;
   onStatusChange: (status: GoogleStatusResponse) => void;
-  onSyncGmail: (payload: GmailSyncRequest) => Promise<GmailSyncResponse | null>;
-  onSyncDrive: (
-    payload: GoogleDriveSyncRequest
-  ) => Promise<GoogleDriveSyncResponse | null>;
+  onRefreshSources?: () => void;
   onDisconnect: (
     payload: GoogleDisconnectRequest
   ) => Promise<GoogleDisconnectResponse | null>;
@@ -59,8 +58,8 @@ interface GoogleConnectModalProps {
   }) => void;
 }
 
-const GMAIL_LIMIT_OPTIONS = [10, 25, 50] as const;
-const DRIVE_LIMIT_OPTIONS = [10, 20, 50] as const;
+const GMAIL_LIMIT_OPTIONS = [0, 50, 200] as const;
+const DRIVE_LIMIT_OPTIONS = [0, 50, 200] as const;
 
 const CATEGORY_LABELS: Record<string, string> = {
   genel: "Genel",
@@ -78,8 +77,7 @@ export function GoogleConnectModal({
   isDisconnecting,
   onClose,
   onStatusChange,
-  onSyncGmail,
-  onSyncDrive,
+  onRefreshSources,
   onDisconnect,
   onNotify,
 }: GoogleConnectModalProps) {
@@ -91,33 +89,45 @@ export function GoogleConnectModal({
   const [isStartingAuth, setIsStartingAuth] = useState(false);
   const [pendingAuthUrl, setPendingAuthUrl] = useState<string | null>(null);
 
-  // Gmail ayarları (gizlilik varsayılan açık)
-  const [gmailLimit, setGmailLimit] = useState<number>(25);
+  // Gmail ayarları (tüm mailler ve bildirimler + gizlilik maskelemesi açık)
+  const [gmailLimit, setGmailLimit] = useState<number>(0);
   const [gmailCategory, setGmailCategory] = useState<string>("kişisel");
   const [gmailQuery, setGmailQuery] = useState<string>("");
-  const [excludePromotions, setExcludePromotions] = useState<boolean>(true);
+  const [excludePromotions, setExcludePromotions] = useState<boolean>(false);
   const [excludeSecurityEmails, setExcludeSecurityEmails] =
-    useState<boolean>(true);
+    useState<boolean>(false);
   const [gmailRedactPii, setGmailRedactPii] = useState<boolean>(true);
-  const [lastGmailSync, setLastGmailSync] = useState<GmailSyncResponse | null>(
-    null
-  );
+  const [gmailJob, setGmailJob] = useState<SyncJobState | null>(null);
+  const [startingGmailJob, setStartingGmailJob] = useState(false);
 
-  // Google Drive ayarları (gizlilik varsayılan açık)
-  const [driveLimit, setDriveLimit] = useState<number>(20);
+  // Google Drive ayarları (tüm dosyalar + paylaşılanlar + gizlilik maskelemesi açık)
+  const [driveLimit, setDriveLimit] = useState<number>(0);
   const [driveCategory, setDriveCategory] = useState<string>("iş");
   const [driveQuery, setDriveQuery] = useState<string>("");
-  const [onlyOwnedFiles, setOnlyOwnedFiles] = useState<boolean>(true);
+  const [onlyOwnedFiles, setOnlyOwnedFiles] = useState<boolean>(false);
   const [driveRedactPii, setDriveRedactPii] = useState<boolean>(true);
-  const [lastDriveSync, setLastDriveSync] =
-    useState<GoogleDriveSyncResponse | null>(null);
+  const [driveJob, setDriveJob] = useState<SyncJobState | null>(null);
+  const [startingDriveJob, setStartingDriveJob] = useState(false);
 
   // Bağlantı kesme / yerel temizlik paneli
   const [showDisconnectPanel, setShowDisconnectPanel] = useState(false);
   const [purgeGmailData, setPurgeGmailData] = useState(false);
   const [purgeDriveData, setPurgeDriveData] = useState(false);
 
-  const isBusy = isSyncingGmail || isSyncingDrive || isDisconnecting;
+  const gmailJobRunning = Boolean(
+    gmailJob && (gmailJob.status === "queued" || gmailJob.status === "running")
+  );
+  const driveJobRunning = Boolean(
+    driveJob && (driveJob.status === "queued" || driveJob.status === "running")
+  );
+  const isBusy =
+    isSyncingGmail ||
+    isSyncingDrive ||
+    isDisconnecting ||
+    startingGmailJob ||
+    startingDriveJob ||
+    gmailJobRunning ||
+    driveJobRunning;
   const isConnected = Boolean(googleStatus?.connected);
   const credsConfigured = googleStatus?.credentials_configured ?? true;
   const gmailAuthorized = Boolean(googleStatus?.gmail_authorized);
@@ -253,30 +263,120 @@ export function GoogleConnectModal({
     }
   };
 
+  // Aktif arka plan Gmail/Drive işlerini 1.2 sn aralıkla yokla
+  useEffect(() => {
+    if (!open || (!gmailJobRunning && !driveJobRunning)) return;
+    const timer = setInterval(() => {
+      if (gmailJobRunning && gmailJob?.job_id) {
+        void fetchSyncJob(gmailJob.job_id)
+          .then((next) => {
+            setGmailJob(next);
+            if (next.status === "completed") {
+              onRefreshSources?.();
+              onNotify({
+                variant: next.indexed > 0 ? "success" : "info",
+                title:
+                  next.indexed > 0
+                    ? `${next.indexed} Gmail e-postası indekslendi`
+                    : "Gmail senkronizasyonu tamamlandı",
+                description: next.message,
+              });
+            } else if (next.status === "failed") {
+              onNotify({
+                variant: "error",
+                title: "Gmail senkronizasyonu başarısız",
+                description: next.error ?? next.message,
+              });
+            }
+          })
+          .catch(() => {});
+      }
+      if (driveJobRunning && driveJob?.job_id) {
+        void fetchSyncJob(driveJob.job_id)
+          .then((next) => {
+            setDriveJob(next);
+            if (next.status === "completed") {
+              onRefreshSources?.();
+              onNotify({
+                variant: next.indexed > 0 ? "success" : "info",
+                title:
+                  next.indexed > 0
+                    ? `${next.indexed} Google Drive belgesi indekslendi`
+                    : "Drive senkronizasyonu tamamlandı",
+                description: next.message,
+              });
+            } else if (next.status === "failed") {
+              onNotify({
+                variant: "error",
+                title: "Google Drive senkronizasyonu başarısız",
+                description: next.error ?? next.message,
+              });
+            }
+          })
+          .catch(() => {});
+      }
+    }, 1200);
+    return () => clearInterval(timer);
+  }, [
+    open,
+    gmailJobRunning,
+    driveJobRunning,
+    gmailJob?.job_id,
+    driveJob?.job_id,
+    onRefreshSources,
+    onNotify,
+  ]);
+
   const handleSyncGmail = async () => {
-    const result = await onSyncGmail({
-      limit: gmailLimit,
-      category: gmailCategory,
-      query: gmailQuery.trim() || null,
-      exclude_promotions: excludePromotions,
-      exclude_security_emails: excludeSecurityEmails,
-      redact_pii: gmailRedactPii,
-    });
-    if (result) {
-      setLastGmailSync(result);
+    setStartingGmailJob(true);
+    try {
+      const job = await startSyncJob({
+        source: "gmail",
+        limit: gmailLimit,
+        category: gmailCategory,
+        query: gmailQuery.trim() || null,
+        exclude_promotions: excludePromotions,
+        exclude_security_emails: excludeSecurityEmails,
+        redact_pii: gmailRedactPii,
+      });
+      setGmailJob(job);
+    } catch (err) {
+      onNotify({
+        variant: "error",
+        title: "Gmail senkronizasyonu başlatılamadı",
+        description:
+          err instanceof ApiError
+            ? err.message
+            : `Backend sunucusuna (${API_BASE_URL}) ulaşılamadı.`,
+      });
+    } finally {
+      setStartingGmailJob(false);
     }
   };
 
   const handleSyncDrive = async () => {
-    const result = await onSyncDrive({
-      limit: driveLimit,
-      category: driveCategory,
-      query: driveQuery.trim() || null,
-      only_owned: onlyOwnedFiles,
-      redact_pii: driveRedactPii,
-    });
-    if (result) {
-      setLastDriveSync(result);
+    setStartingDriveJob(true);
+    try {
+      const job = await startSyncJob({
+        source: "google_drive",
+        limit: driveLimit,
+        category: driveCategory,
+        query: driveQuery.trim() || null,
+        only_owned: onlyOwnedFiles,
+        redact_pii: driveRedactPii,
+      });
+      setDriveJob(job);
+    } catch (err) {
+      onNotify({
+        variant: "error",
+        title: "Google Drive senkronizasyonu başlatılamadı",
+        description:
+          err instanceof ApiError
+            ? err.message
+            : `Backend sunucusuna (${API_BASE_URL}) ulaşılamadı.`,
+      });
+    } finally {
+      setStartingDriveJob(false);
     }
   };
 
@@ -288,8 +388,8 @@ export function GoogleConnectModal({
     });
     if (res) {
       setPendingAuthUrl(null);
-      setLastGmailSync(null);
-      setLastDriveSync(null);
+      setGmailJob(null);
+      setDriveJob(null);
       setShowDisconnectPanel(false);
       setPurgeGmailData(false);
       setPurgeDriveData(false);
@@ -599,7 +699,9 @@ export function GoogleConnectModal({
                                     />
                                   )}
                                   <span className="relative z-10">
-                                    Son {limit} mail
+                                    {limit === 0
+                                      ? "Tümü (Sınırsız)"
+                                      : `Son ${limit} mail`}
                                   </span>
                                 </button>
                               );
@@ -704,40 +806,42 @@ export function GoogleConnectModal({
                           />
                         </div>
 
-                        {/* Senkronize Et */}
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleSyncGmail()}
-                          className="flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-950 transition-all hover:bg-white active:scale-[0.99] disabled:opacity-60"
-                        >
-                          {isSyncingGmail ? (
-                            <>
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                              <span>Gmail taranıp yerelde indeksleniyor...</span>
-                            </>
-                          ) : (
-                            <>
-                              <RefreshCw className="h-3.5 w-3.5" />
-                              <span>Gmail E-postalarını Senkronize Et</span>
-                            </>
-                          )}
-                        </button>
+                        {/* Senkronize Et + İlerleme */}
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleSyncGmail()}
+                            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-950 transition-all hover:bg-white active:scale-[0.99] disabled:opacity-60"
+                          >
+                            {gmailJobRunning || startingGmailJob ? (
+                              <>
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                                <span>Gmail taranıp indeksleniyor...</span>
+                              </>
+                            ) : (
+                              <>
+                                <RefreshCw className="h-3.5 w-3.5" />
+                                <span>Gmail E-postalarını Senkronize Et</span>
+                              </>
+                            )}
+                          </button>
 
-                        {lastGmailSync && (
-                          <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs text-zinc-300">
-                            <p className="font-medium text-zinc-100">
-                              {lastGmailSync.message}
-                            </p>
-                            <p className="mt-1 font-mono text-[10px] text-zinc-500">
-                              Çekilen: {lastGmailSync.fetched_count} · Yeni:{" "}
-                              {lastGmailSync.indexed_count} · Mükerrer:{" "}
-                              {lastGmailSync.duplicate_count} · Atlanan:{" "}
-                              {lastGmailSync.skipped_security_count} ·
-                              Maskelenen: {lastGmailSync.redacted_items_count}
-                            </p>
-                          </div>
-                        )}
+                          {gmailJobRunning && gmailJob?.job_id && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void cancelSyncJob(gmailJob.job_id).then(setGmailJob)
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/30 bg-rose-500/15 px-3.5 py-2.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"
+                            >
+                              <Square className="h-3.5 w-3.5" />
+                              <span>Durdur</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {gmailJob && <SyncJobProgressCard job={gmailJob} />}
                       </div>
                     )
                   ) : !driveAuthorized ? (
@@ -798,7 +902,9 @@ export function GoogleConnectModal({
                                   />
                                 )}
                                 <span className="relative z-10">
-                                  Son {limit} belge
+                                  {limit === 0
+                                    ? "Tümü (Sınırsız)"
+                                    : `Son ${limit} belge`}
                                 </span>
                               </button>
                             );
@@ -900,39 +1006,42 @@ export function GoogleConnectModal({
                         />
                       </div>
 
-                      {/* Senkronize Et */}
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleSyncDrive()}
-                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-950 transition-all hover:bg-white active:scale-[0.99] disabled:opacity-60"
-                      >
-                        {isSyncingDrive ? (
-                          <>
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            <span>Drive belgeleri RAM&apos;de ayrıştırılıyor...</span>
-                          </>
-                        ) : (
-                          <>
-                            <RefreshCw className="h-3.5 w-3.5" />
-                            <span>Google Drive Belgelerini Senkronize Et</span>
-                          </>
-                        )}
-                      </button>
+                      {/* Senkronize Et + İlerleme */}
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleSyncDrive()}
+                          className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-950 transition-all hover:bg-white active:scale-[0.99] disabled:opacity-60"
+                        >
+                          {driveJobRunning || startingDriveJob ? (
+                            <>
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                              <span>Drive belgeleri RAM&apos;de ayrıştırılıyor...</span>
+                            </>
+                          ) : (
+                            <>
+                              <RefreshCw className="h-3.5 w-3.5" />
+                              <span>Google Drive Belgelerini Senkronize Et</span>
+                            </>
+                          )}
+                        </button>
 
-                      {lastDriveSync && (
-                        <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs text-zinc-300">
-                          <p className="font-medium text-zinc-100">
-                            {lastDriveSync.message}
-                          </p>
-                          <p className="mt-1 font-mono text-[10px] text-zinc-500">
-                            Çekilen: {lastDriveSync.fetched_count} · Yeni:{" "}
-                            {lastDriveSync.indexed_count} · Mükerrer:{" "}
-                            {lastDriveSync.duplicate_count} · Maskelenen:{" "}
-                            {lastDriveSync.redacted_items_count}
-                          </p>
-                        </div>
-                      )}
+                        {driveJobRunning && driveJob?.job_id && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void cancelSyncJob(driveJob.job_id).then(setDriveJob)
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/30 bg-rose-500/15 px-3.5 py-2.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"
+                          >
+                            <Square className="h-3.5 w-3.5" />
+                            <span>Durdur</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {driveJob && <SyncJobProgressCard job={driveJob} />}
                     </div>
                   )}
 

@@ -15,7 +15,13 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from rag_assistant.core.settings import settings
-from rag_assistant.schemas.planner import PlannerGroup, PlannerTask, PlannerTasksResponse
+from rag_assistant.schemas.planner import (
+    CalendarRangeResponse,
+    EventColor,
+    PlannerGroup,
+    PlannerTask,
+    PlannerTasksResponse,
+)
 
 MONTHS_TR = [
     "ocak",
@@ -107,6 +113,98 @@ def describe_target(scope: str, d: date, today: date) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Saat ayrıştırma ve renk çıkarımı (Google Calendar desteği)
+# ---------------------------------------------------------------------------
+
+_HHMM_VALID_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+_TIME_RANGE_RE = re.compile(
+    r"(?:saat\s+)?(?<!\d)([01]?\d|2[0-3])[:.]([0-5]\d)\s*(?:-|–|—|ile)\s*([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*(?:arası\w*|['’]?(?:da|de|ta|te|a|e)))?(?!\d)",
+    re.IGNORECASE,
+)
+_SINGLE_TIME_RE = re.compile(
+    r"(?:saat\s+)(?<!\d)([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?:\s*['’]?(?:da|de|ta|te|a|e|dan|den))?(?!\d)"
+    r"|(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?:\s*['’]?(?:da|de|ta|te|a|e))?(?!\d)",
+    re.IGNORECASE,
+)
+_COLOR_RULES: list[tuple[EventColor, re.Pattern[str]]] = [
+    (
+        "rose",
+        re.compile(
+            r"sınav|final|vize|teslim|deadline|acil|ödev|quiz|sunum",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "emerald",
+        re.compile(
+            r"spor|gym|koşu|yüzme|pilates|yoga|yürüyüş|doktor|hastane|diş|randevu|sağlık",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "indigo",
+        re.compile(
+            r"ders|calculus|matematik|fizik|kimya|çalış|proje|rapor|toplantı|lab|staj|kod",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "amber",
+        re.compile(
+            r"doğum günü|buluş|kahve|yemek|arkadaş|sinema|konser|tatil|alışveriş|market",
+            re.IGNORECASE,
+        ),
+    ),
+]
+
+
+def _fmt_hhmm(hour: int, minute: int) -> str:
+    return f"{hour:02d}:{minute:02d}"
+
+
+def add_minutes_hhmm(hhmm: str, minutes: int = 60) -> str:
+    m = _HHMM_VALID_RE.match(hhmm)
+    if not m:
+        return hhmm
+    total = int(m.group(1)) * 60 + int(m.group(2)) + minutes
+    total = min(total, 23 * 60 + 59)
+    return _fmt_hhmm(total // 60, total % 60)
+
+
+def extract_time_range(text: str) -> tuple[str | None, str | None, str]:
+    """Metindeki saat veya saat aralığını çıkarır; (start_hhmm, end_hhmm, kalan_metin) döner."""
+    m = _TIME_RANGE_RE.search(text)
+    if m:
+        s_h, s_m, e_h, e_m = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        start_str = _fmt_hhmm(s_h, s_m)
+        end_str = _fmt_hhmm(e_h, e_m)
+        if end_str <= start_str:
+            end_str = add_minutes_hhmm(start_str, 60)
+        rest = (text[: m.start()] + " " + text[m.end() :]).strip()
+        return start_str, end_str, rest
+
+    m2 = _SINGLE_TIME_RE.search(text)
+    if m2:
+        if m2.group(1) is not None:
+            h, mn = int(m2.group(1)), int(m2.group(2) or 0)
+        else:
+            h, mn = int(m2.group(3)), int(m2.group(4) or 0)
+        start_str = _fmt_hhmm(h, mn)
+        end_str = add_minutes_hhmm(start_str, 60)
+        rest = (text[: m2.start()] + " " + text[m2.end() :]).strip()
+        return start_str, end_str, rest
+
+    return None, None, text
+
+
+def infer_event_color(title: str) -> EventColor:
+    for color, pattern in _COLOR_RULES:
+        if pattern.search(title):
+            return color
+    return "sky"
+
+
+# ---------------------------------------------------------------------------
 # Depolama
 # ---------------------------------------------------------------------------
 
@@ -120,13 +218,52 @@ class TaskStore:
         settings.ensure_directories()
         return settings.planner_data_dir / "tasks.json"
 
+    @staticmethod
+    def _normalize(raw: dict[str, Any]) -> dict[str, Any]:
+        item = dict(raw)
+        title = str(item.get("title", "")).strip()
+        start_time = item.get("start_time")
+        end_time = item.get("end_time")
+
+        # Eski görevlerde başlık içinde saat varsa ("saat 17:00 da") takvimde otomatik saat bloğuna yerleştir
+        if start_time is None and "all_day" not in item and title:
+            parsed_start, parsed_end, _ = extract_time_range(title)
+            if parsed_start:
+                start_time = parsed_start
+                end_time = parsed_end
+
+        all_day = item.get("all_day")
+        if all_day is None:
+            all_day = start_time is None
+        if all_day:
+            start_time = None
+            end_time = None
+        elif start_time and not end_time:
+            end_time = add_minutes_hhmm(start_time, 60)
+
+        color = item.get("color") or infer_event_color(title)
+        if color not in ("indigo", "emerald", "amber", "rose", "sky", "violet"):
+            color = "sky"
+
+        item.setdefault("scope", "day")
+        item.setdefault("done", False)
+        item.setdefault("created_at", "")
+        item["start_time"] = start_time
+        item["end_time"] = end_time
+        item["all_day"] = bool(all_day)
+        item["color"] = color
+        item["notes"] = str(item.get("notes") or "")
+        return item
+
     def _read(self) -> list[dict[str, Any]]:
         path = self._path
         if not path.exists():
             return []
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else []
+            if not isinstance(data, list):
+                return []
+            return [self._normalize(item) for item in data if isinstance(item, dict)]
         except Exception:
             return []
 
@@ -140,9 +277,27 @@ class TaskStore:
         with self._lock:
             return self._read()
 
-    def add(self, title: str, scope: str, when: date) -> tuple[dict[str, Any], bool]:
+    def add(
+        self,
+        title: str,
+        scope: str,
+        when: date,
+        *,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        all_day: bool | None = None,
+        color: EventColor | None = None,
+        notes: str = "",
+    ) -> tuple[dict[str, Any], bool]:
         anchor = anchor_for(scope, when).isoformat()
         norm_title = tr_lower(title).strip()
+        is_all_day = (start_time is None) if all_day is None else bool(all_day)
+        if is_all_day:
+            start_time = None
+            end_time = None
+        elif start_time and not end_time:
+            end_time = add_minutes_hhmm(start_time, 60)
+
         with self._lock:
             items = self._read()
             for item in items:
@@ -150,17 +305,25 @@ class TaskStore:
                     not item.get("done")
                     and item.get("scope") == scope
                     and item.get("date") == anchor
+                    and item.get("start_time") == start_time
                     and tr_lower(item.get("title", "")).strip() == norm_title
                 ):
                     return item, False
-            task = {
-                "id": uuid.uuid4().hex[:12],
-                "title": title.strip(),
-                "scope": scope,
-                "date": anchor,
-                "done": False,
-                "created_at": datetime.now().isoformat(timespec="seconds"),
-            }
+            task = self._normalize(
+                {
+                    "id": uuid.uuid4().hex[:12],
+                    "title": title.strip(),
+                    "scope": scope,
+                    "date": anchor,
+                    "start_time": start_time,
+                    "end_time": end_time,
+                    "all_day": is_all_day,
+                    "color": color or infer_event_color(title),
+                    "notes": notes.strip(),
+                    "done": False,
+                    "created_at": datetime.now().isoformat(timespec="seconds"),
+                }
+            )
             items.append(task)
             self._write(items)
             return task, True
@@ -168,13 +331,34 @@ class TaskStore:
     def update(self, task_id: str, **fields: Any) -> dict[str, Any] | None:
         with self._lock:
             items = self._read()
-            for item in items:
+            for idx, item in enumerate(items):
                 if item.get("id") != task_id:
                     continue
                 if fields.get("title") is not None:
                     item["title"] = str(fields["title"]).strip()
                 if fields.get("done") is not None:
                     item["done"] = bool(fields["done"])
+                if fields.get("color") is not None:
+                    item["color"] = fields["color"]
+                if fields.get("notes") is not None:
+                    item["notes"] = str(fields["notes"]).strip()
+
+                if "all_day" in fields and fields["all_day"] is not None:
+                    item["all_day"] = bool(fields["all_day"])
+                    if item["all_day"]:
+                        item["start_time"] = None
+                        item["end_time"] = None
+
+                if "start_time" in fields and fields["start_time"] is not None:
+                    item["start_time"] = fields["start_time"] or None
+                    if item["start_time"]:
+                        item["all_day"] = False
+                if "end_time" in fields and fields["end_time"] is not None:
+                    item["end_time"] = fields["end_time"] or None
+
+                if item.get("start_time") and not item.get("end_time"):
+                    item["end_time"] = add_minutes_hhmm(item["start_time"], 60)
+
                 new_scope = fields.get("scope") or item["scope"]
                 new_date = fields.get("date")
                 if fields.get("scope") or new_date:
@@ -185,8 +369,10 @@ class TaskStore:
                     )
                     item["scope"] = new_scope
                     item["date"] = anchor_for(new_scope, base).isoformat()
+
+                items[idx] = self._normalize(item)
                 self._write(items)
-                return item
+                return items[idx]
         return None
 
     def delete(self, task_id: str) -> bool:
@@ -212,7 +398,36 @@ def get_store() -> TaskStore:
 
 
 def _sorted(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return sorted(tasks, key=lambda t: (bool(t["done"]), t["date"], t.get("created_at", "")))
+    return sorted(
+        tasks,
+        key=lambda t: (
+            bool(t.get("done")),
+            t.get("date", ""),
+            0 if t.get("all_day", True) else 1,
+            t.get("start_time") or "99:99",
+            t.get("created_at", ""),
+        ),
+    )
+
+
+def list_calendar_range(start_day: date, end_day: date) -> CalendarRangeResponse:
+    """Belirli tarih aralığındaki tüm etkinlik ve görevleri takvim sırasıyla döner."""
+    s_iso = start_day.isoformat()
+    e_iso = end_day.isoformat()
+    matched = [t for t in get_store().all() if s_iso <= str(t.get("date", "")) <= e_iso]
+    matched.sort(
+        key=lambda t: (
+            t.get("date", ""),
+            0 if t.get("all_day", True) else 1,
+            t.get("start_time") or "99:99",
+            t.get("created_at", ""),
+        )
+    )
+    return CalendarRangeResponse(
+        start=s_iso,
+        end=e_iso,
+        events=[PlannerTask(**t) for t in matched],
+    )
 
 
 def _group(key: str, label: str, tasks: list[dict[str, Any]]) -> PlannerGroup | None:
@@ -343,8 +558,13 @@ def format_view_markdown(resp: PlannerTasksResponse, title: str) -> str:
         lines.append("")
         for t in group.tasks:
             mark = "✅" if t.done else ("⏳" if group.key == "overdue" else "⬜")
+            time_badge = (
+                f"`{t.start_time}–{t.end_time}` "
+                if t.start_time and t.end_time
+                else (f"`{t.start_time}` " if t.start_time else "")
+            )
             text = f"~~{t.title}~~" if t.done else t.title
-            lines.append(f"- {mark} {text}")
+            lines.append(f"- {mark} {time_badge}{text}")
         lines.append("")
     summary = f"{resp.pending_count} bekleyen" if resp.pending_count else "Hepsi tamamlandı 🎉"
     lines.append(f"_{summary}_")
@@ -383,6 +603,20 @@ def _safe_date(year: int, month: int, day: int) -> date | None:
 
 
 def parse_when(norm: str, today: date) -> WhenMatch | None:
+    # 0) "ayın 28'ine" / "ayın 28 inde" / "ayın 6'sı"
+    m_ay = re.search(
+        r"(?<!\w)ayın\s+(\d{1,2})\s*['’]?(?:i|ı|u|ü|si|sı|su|sü|ine|ına|una|üne|inde|ında|unda|ünde|ne|na)?(?!\w)",
+        norm,
+    )
+    if m_ay:
+        day_num = int(m_ay.group(1))
+        d = _safe_date(today.year, today.month, day_num)
+        if d:
+            if d < today:
+                next_m = add_months(today, 1)
+                d = _safe_date(next_m.year, next_m.month, day_num) or d
+            return WhenMatch("day", d, m_ay.span())
+
     # 1) "12 aralık [2026]"
     m = re.search(rf"(?<!\d)(\d{{1,2}})\s*({_MONTH_RE})\w*(?:\s+(\d{{4}}))?", norm)
     if m:
@@ -454,7 +688,7 @@ def parse_when(norm: str, today: date) -> WhenMatch | None:
 # ---------------------------------------------------------------------------
 
 _LIST_SUBJECT = re.compile(
-    r"yapılacak|yapacağım|yapacaklarım|görevlerim|planım|programım|listem|işlerim|ajandam|yapmam gereken|yapmam lazım"
+    r"yapılacak|yapacağım|yapacaklarım|görevlerim|planım|programım|takvim\w*|etkinlik\w*|listem|işlerim|ajandam|yapmam gereken|yapmam lazım"
 )
 _LIST_QUERY = re.compile(
     r"(?<!\w)ne(?!\w)|neler|nedir|listele|göster|çıkar|söyle|sırala|var mı|\?|oku|say"
@@ -473,7 +707,11 @@ _COMPLETE = re.compile(
     r"^(.*?)\s*(?:görevini|işini|işi)?\s*(?:yaptım|bitirdim|tamamladım|hallettim)(?!\w)"
 )
 _WEATHER = re.compile(
-    r"hava\s+(?:durumu|nasıl|kaç derece|nasıl olacak|ne olacak)|yağmur yağacak mı|dışarısı kaç derece|kaç derece(?:\s+olacak)?"
+    r"hava\s+(?:durumu|nasıl|kaç derece|nasıl olacak|ne olacak|tahmin\w*|rapor\w*)"
+    r"|(?:haftalık|7\s*günlük|saatlik|yarınki|bugünkü)\s+hava"
+    r"|(?:yağmur|kar)\s+yağacak\s+mı|şemsiye\s+alayım\s+mı"
+    r"|dışarısı\s+kaç\s+derece|kaç\s+derece(?:\s+olacak)?"
+    r"|gün\s*(?:doğumu|batımı)\s+kaçta|uv\s+indeksi"
 )
 
 _PERIOD_WORDS = re.compile(
@@ -527,8 +765,10 @@ def _is_list_intent(norm: str) -> bool:
 
 
 _NOISE_RE = re.compile(
-    r"yapılacaklar?\s+listem\w*|yapılacaklara|yapılacaklar\s+listesine|yapılacak\s+listesine|görev\s+olarak|"
-    r"listeme|listeye|(?<!\w)ekle\w*|ekler misin|ekleyebilir misin|not al\w*|not et\w*|kaydet\w*|hatırlat\w*|"
+    r"yapılacaklar?\s+listem\w*|yapılacaklara|yapılacaklar\s+listesine|yapılacak\s+listesine|"
+    r"görev\s+olarak|etkinlik\s+olarak|takvim\w*|listeme|listeye|"
+    r"(?<!\w)(?:tarihine|tarihinde|tarihli|gününe|gününde|saatine|saatinde|için)(?!\w)|"
+    r"(?<!\w)ekle\w*|ekler misin|ekleyebilir misin|not al\w*|not et\w*|kaydet\w*|hatırlat\w*|"
     r"unutma\w*|lütfen|(?<!\w)bana(?!\w)|(?<!\w)bunu(?!\w)|(?<!\w)şunu(?!\w)|(?<!\w)ki(?!\w)"
 )
 
@@ -565,20 +805,29 @@ def extract_title(norm: str) -> str:
     return tr_capitalize(text)
 
 
+def parse_add_with_time(
+    raw: str, today: date, default_scope: str = "day", default_day: date | None = None
+) -> tuple[str, str, date, bool, str | None, str | None]:
+    """(başlık, kapsam, tarih, tarih_bulundu, start_time, end_time) döner."""
+    norm = tr_lower(raw).strip()
+    start_time, end_time, without_time = extract_time_range(norm)
+    when = parse_when(without_time, today)
+    if when:
+        scope, day = when.scope, when.day
+        without = (without_time[: when.span[0]] + " " + without_time[when.span[1] :]).strip()
+    else:
+        scope, day = default_scope, default_day or today
+        without = without_time
+    title = extract_title(without)
+    return title, scope, day, bool(when), start_time, end_time
+
+
 def parse_add(
     raw: str, today: date, default_scope: str = "day", default_day: date | None = None
 ) -> tuple[str, str, date, bool]:
     """(başlık, kapsam, tarih, tarih_ifadesi_bulundu) döner."""
-    norm = tr_lower(raw).strip()
-    when = parse_when(norm, today)
-    if when:
-        scope, day = when.scope, when.day
-        without = (norm[: when.span[0]] + " " + norm[when.span[1] :]).strip()
-    else:
-        scope, day = default_scope, default_day or today
-        without = norm
-    title = extract_title(without)
-    return title, scope, day, bool(when)
+    title, scope, day, found, _, _ = parse_add_with_time(raw, today, default_scope, default_day)
+    return title, scope, day, found
 
 
 def _significant_tokens(text: str) -> list[str]:
@@ -627,7 +876,7 @@ def handle_planner_message(raw: str, today: date | None = None) -> PlannerReply 
         from rag_assistant.planner.weather import weather_chat_summary
 
         try:
-            return PlannerReply(weather_chat_summary(), kind="weather")
+            return PlannerReply(weather_chat_summary(query=text), kind="weather")
         except Exception:
             return PlannerReply(
                 "Hava durumuna şu an ulaşamadım. İnternet bağlantını kontrol edip tekrar dener misin?",
@@ -654,17 +903,30 @@ def handle_planner_message(raw: str, today: date | None = None) -> PlannerReply 
         implicit = len(norm.split()) <= 8
 
     if explicit or implicit:
-        title, scope, day, _ = parse_add(text, today)
+        title, scope, day, _, start_time, end_time = parse_add_with_time(text, today)
         if not title:
             return PlannerReply(
-                "Neyi eklemem gerektiğini anlayamadım. Örneğin: _“yarın market alışverişi yapacağım”_ yazabilirsin."
+                "Neyi eklemem gerektiğini anlayamadım. Örneğin: _“yarın 15:00-16:00 doktora gitmem lazım”_ yazabilirsin."
             )
-        task, created = get_store().add(title, scope, day)
+        task, created = get_store().add(
+            title,
+            scope,
+            day,
+            start_time=start_time,
+            end_time=end_time,
+            all_day=start_time is None,
+        )
         when_text = describe_target(scope, day, today)
+        time_part = (
+            f" · 🕒 {task['start_time']}–{task['end_time']}" if task.get("start_time") else ""
+        )
         if created:
             return PlannerReply(
-                f"📝 Yapılacaklara eklendi: **{task['title']}**\n\n🗓️ {when_text}", updated=True
+                f"🗓️ Takvime eklendi: **{task['title']}**\n\n📅 {when_text}{time_part}",
+                updated=True,
             )
-        return PlannerReply(f"**{task['title']}** zaten listende var.\n\n🗓️ {when_text}")
+        return PlannerReply(
+            f"**{task['title']}** zaten takviminde var.\n\n📅 {when_text}{time_part}"
+        )
 
     return None

@@ -39,10 +39,13 @@ from rag_assistant.schemas import (
     OutlookStatusResponse,
     OutlookSyncRequest,
     OutlookSyncResponse,
+    SyncJobStartRequest,
+    SyncJobState,
     UploadResponse,
 )
 from rag_assistant.services.ingestion import get_ingestion_service
 from rag_assistant.services.sync import get_sync_service
+from rag_assistant.services.sync_jobs import get_sync_job_manager
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/connectors", tags=["Connectors"])
@@ -298,3 +301,36 @@ async def desktop_events() -> StreamingResponse:
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# --- Arka Plan Toplu Senkronizasyon Isleri (Gmail / Outlook / Google Drive) ---
+
+
+@router.post("/jobs/start", response_model=SyncJobState)
+async def start_sync_job(request: SyncJobStartRequest) -> SyncJobState:
+    return get_sync_job_manager().start_job(request)
+
+
+@router.get("/jobs", response_model=list[SyncJobState])
+async def list_sync_jobs() -> list[SyncJobState]:
+    return get_sync_job_manager().list_jobs()
+
+
+@router.get("/jobs/{job_id}", response_model=SyncJobState)
+async def get_sync_job(job_id: str) -> SyncJobState:
+    job = get_sync_job_manager().get_job(job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Senkronizasyon işi bulunamadı."
+        )
+    return job
+
+
+@router.post("/jobs/{job_id}/cancel", response_model=SyncJobState)
+async def cancel_sync_job(job_id: str) -> SyncJobState:
+    job = get_sync_job_manager().cancel_job(job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Senkronizasyon işi bulunamadı."
+        )
+    return job

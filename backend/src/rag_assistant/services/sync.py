@@ -41,6 +41,10 @@ class SyncService:
         connector = get_outlook_connector()
         manager = get_vector_store_manager()
 
+        existing_ids = await run_in_threadpool(
+            manager.get_existing_metadata_values, OutlookConnector.source_type, "email_id"
+        )
+
         try:
             documents = await run_in_threadpool(
                 connector.load,
@@ -48,6 +52,7 @@ class SyncService:
                 category=normalized_category,
                 query=payload.query,
                 redact_pii=payload.redact_pii,
+                existing_message_ids=existing_ids,
             )
         except PermissionError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
@@ -59,25 +64,14 @@ class SyncService:
             ) from exc
 
         fetched_count = len(documents)
-        indexed_count = 0
-        duplicate_count = 0
-        redacted_items = 0
-        total_chunks_added = 0
-
         try:
-            for doc in documents:
-                content_hash = str(doc.metadata.get("content_hash", ""))
-                if content_hash and await run_in_threadpool(manager.has_content_hash, content_hash):
-                    duplicate_count += 1
-                    continue
-                indexed, chunks_added = await run_in_threadpool(manager.add_documents, [doc])
-                if indexed:
-                    indexed_count += 1
-                    total_chunks_added += chunks_added
-                    if int(doc.metadata.get("redaction_count", 0)) > 0:
-                        redacted_items += 1
-                else:
-                    duplicate_count += 1
+            groups = [[doc] for doc in documents]
+            indexed_count, total_chunks_added, duplicate_count = await run_in_threadpool(
+                manager.add_document_groups, groups, embed_batch_size=96
+            )
+            redacted_items = sum(
+                1 for doc in documents if int(doc.metadata.get("redaction_count", 0)) > 0
+            )
         except Exception as exc:
             logger.exception("Outlook indeksleme hatasi: %s", type(exc).__name__)
             raise HTTPException(
@@ -135,6 +129,10 @@ class SyncService:
         connector = get_gmail_connector()
         manager = get_vector_store_manager()
 
+        existing_ids = await run_in_threadpool(
+            manager.get_existing_metadata_values, GmailConnector.source_type, "gmail_id"
+        )
+
         try:
             documents, load_stats = await run_in_threadpool(
                 connector.load_with_stats,
@@ -144,6 +142,7 @@ class SyncService:
                 exclude_promotions=payload.exclude_promotions,
                 exclude_security_emails=payload.exclude_security_emails,
                 redact_pii=payload.redact_pii,
+                existing_message_ids=existing_ids,
             )
         except PermissionError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
@@ -154,22 +153,11 @@ class SyncService:
                 detail=f"Gmail API üzerinden e-postalar alınamadı: {exc}",
             ) from exc
 
-        indexed_count = 0
-        duplicate_count = 0
-        total_chunks_added = 0
-
         try:
-            for doc in documents:
-                content_hash = str(doc.metadata.get("content_hash", ""))
-                if content_hash and await run_in_threadpool(manager.has_content_hash, content_hash):
-                    duplicate_count += 1
-                    continue
-                indexed, chunks_added = await run_in_threadpool(manager.add_documents, [doc])
-                if indexed:
-                    indexed_count += 1
-                    total_chunks_added += chunks_added
-                else:
-                    duplicate_count += 1
+            groups = [[doc] for doc in documents]
+            indexed_count, total_chunks_added, duplicate_count = await run_in_threadpool(
+                manager.add_document_groups, groups, embed_batch_size=96
+            )
         except Exception as exc:
             logger.exception("Gmail indeksleme hatasi: %s", type(exc).__name__)
             raise HTTPException(
@@ -246,6 +234,10 @@ class SyncService:
         connector = get_google_drive_connector()
         manager = get_vector_store_manager()
 
+        existing_ids = await run_in_threadpool(
+            manager.get_existing_metadata_values, GoogleDriveConnector.source_type, "drive_file_id"
+        )
+
         try:
             documents, load_stats = await run_in_threadpool(
                 connector.load_with_stats,
@@ -254,6 +246,7 @@ class SyncService:
                 query=payload.query,
                 only_owned=payload.only_owned,
                 redact_pii=payload.redact_pii,
+                existing_file_ids=existing_ids,
             )
         except PermissionError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
@@ -269,21 +262,12 @@ class SyncService:
             chash = str(doc.metadata.get("content_hash", "")) or str(id(doc))
             grouped_by_hash.setdefault(chash, []).append(doc)
 
-        indexed_count = 0
-        duplicate_count = 0
-        total_chunks_added = 0
-
         try:
-            for content_hash, file_docs in grouped_by_hash.items():
-                if content_hash and await run_in_threadpool(manager.has_content_hash, content_hash):
-                    duplicate_count += 1
-                    continue
-                indexed, chunks_added = await run_in_threadpool(manager.add_documents, file_docs)
-                if indexed:
-                    indexed_count += 1
-                    total_chunks_added += chunks_added
-                else:
-                    duplicate_count += 1
+            indexed_count, total_chunks_added, duplicate_count = await run_in_threadpool(
+                manager.add_document_groups,
+                list(grouped_by_hash.values()),
+                embed_batch_size=96,
+            )
         except Exception as exc:
             logger.exception("Google Drive indeksleme hatasi: %s", type(exc).__name__)
             raise HTTPException(
