@@ -22,6 +22,10 @@ class ChatRequest(BaseModel):
     query: str = Field(..., min_length=1, description="Kullanicinin dogal dil sorusu")
     source_type: str | None = Field(default=None, description="Opsiyonel kaynak turu filtresi")
     category: str | None = Field(default=None, description="Opsiyonel kategori filtresi")
+    model: str | None = Field(
+        default=None,
+        description="Opsiyonel yerel Ollama model adi (orn: qwen2.5:3b veya qwen2.5:7b)",
+    )
     history: list[ChatHistoryItem] = Field(
         default_factory=list,
         description="Son sohbet gecmisi (en fazla 10 mesaj)",

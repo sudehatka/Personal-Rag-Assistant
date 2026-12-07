@@ -47,12 +47,16 @@ class SourceSummary(BaseModel):
 
 
 class SourcesResponse(BaseModel):
-    """Indekslenmis tum kaynaklarin ozet listesi."""
+    """Indekslenmis kaynaklarin (sayfalanabilir) ozet listesi."""
 
     total_sources: int
     total_chunks: int
     categories: list[str]
     source_types: list[str]
+    type_counts: dict[str, int] = Field(default_factory=dict)
+    filtered_total: int = 0
+    offset: int = 0
+    has_more: bool = False
     sources: list[SourceSummary]
 
 
@@ -77,3 +81,16 @@ class SourceDeleteResponse(BaseModel):
     content_hash: str
     deleted_chunks: int
     message: str
+
+
+class SourceContentResponse(BaseModel):
+    """Bir kaynagin (e-posta veya belge) birlestirilmis tam metni."""
+
+    content_hash: str
+    filename: str
+    source_type: str
+    category: str
+    upload_date: str
+    sender: str | None = None
+    chunk_count: int
+    content: str

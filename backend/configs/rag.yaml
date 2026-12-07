@@ -2,13 +2,13 @@
 collection_name: personal_rag_knowledge
 chunk_size: 800
 chunk_overlap: 150
-retrieval_k: 4
-general_retrieval_k: 2
-doc_hint_retrieval_k: 3
-default_max_distance: 0.86
-broad_max_distance: 1.08
-max_context_chars_per_chunk: 700
-history_max_messages: 6
+retrieval_k: 6
+general_retrieval_k: 4
+doc_hint_retrieval_k: 6
+default_max_distance: 0.88
+broad_max_distance: 1.12
+max_context_chars_per_chunk: 1100
+history_max_messages: 8
 default_category: genel
 
 # Desteklenen dosya uzantilari ve boyut limitleri

@@ -19,9 +19,6 @@ import {
   saveChatSessionApi,
   streamChatQuery,
   syncDesktopFolder,
-  syncGmailEmails,
-  syncGoogleDriveFiles,
-  syncOutlookEmails,
   updateSourceCategory,
   uploadDocument,
   uploadLinkedInArchive,
@@ -32,15 +29,10 @@ import {
   type ChatMessage,
   type DesktopStatusResponse,
   type DesktopSyncResponse,
-  type GmailSyncRequest,
-  type GmailSyncResponse,
   type GoogleDisconnectRequest,
   type GoogleDisconnectResponse,
-  type GoogleDriveSyncRequest,
-  type GoogleDriveSyncResponse,
   type GoogleStatusResponse,
   type OutlookStatusResponse,
-  type OutlookSyncResponse,
   type SourcesResponse,
   type ToastItem,
 } from "@/lib/types";
@@ -108,15 +100,12 @@ export function AssistantShell() {
   const [outlookStatus, setOutlookStatus] =
     useState<OutlookStatusResponse | null>(null);
   const [outlookModalOpen, setOutlookModalOpen] = useState(false);
-  const [isSyncingOutlook, setIsSyncingOutlook] = useState(false);
 
   const [googleStatus, setGoogleStatus] =
     useState<GoogleStatusResponse | null>(null);
   const [googleModalOpen, setGoogleModalOpen] = useState(false);
   const [googleModalTab, setGoogleModalTab] =
     useState<GoogleModalTab>("gmail");
-  const [isSyncingGmail, setIsSyncingGmail] = useState(false);
-  const [isSyncingDrive, setIsSyncingDrive] = useState(false);
   const [isDisconnectingGoogle, setIsDisconnectingGoogle] = useState(false);
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -190,7 +179,7 @@ export function AssistantShell() {
   const loadSources = useCallback(async () => {
     setSourcesLoading(true);
     try {
-      const data = await fetchSources();
+      const data = await fetchSources({ limit: 50 });
       setSourcesData(data);
     } catch {
       // Backend kapalıyken sessizce mevcut durumu koru
@@ -388,134 +377,6 @@ export function AssistantShell() {
       return indexedAny && !hadError;
     },
     [loadSources, pushToast]
-  );
-
-  const handleSyncOutlook = useCallback(
-    async (
-      limit: number,
-      category: string
-    ): Promise<OutlookSyncResponse | null> => {
-      setIsSyncingOutlook(true);
-      try {
-        const res = await syncOutlookEmails(limit, category);
-        if (res.status === "synced") {
-          pushToast({
-            variant: "success",
-            title: `${res.indexed_count} Outlook e-postası indekslendi`,
-            description: res.message,
-          });
-          await loadSources();
-        } else {
-          pushToast({
-            variant: "warning",
-            title: "Yeni Outlook e-postası yok",
-            description: res.message,
-          });
-        }
-        return res;
-      } catch (err) {
-        const message =
-          err instanceof ApiError
-            ? err.message
-            : `Backend sunucusuna (${API_BASE_URL}) ulaşılamadı.`;
-        pushToast({
-          variant: "error",
-          title: "Outlook senkronizasyonu başarısız",
-          description: message,
-        });
-        if (err instanceof ApiError && err.status === 401) {
-          void loadOutlookStatus();
-        }
-        return null;
-      } finally {
-        setIsSyncingOutlook(false);
-      }
-    },
-    [loadOutlookStatus, loadSources, pushToast]
-  );
-
-  const handleSyncGmail = useCallback(
-    async (payload: GmailSyncRequest): Promise<GmailSyncResponse | null> => {
-      setIsSyncingGmail(true);
-      try {
-        const res = await syncGmailEmails(payload);
-        if (res.status === "synced") {
-          pushToast({
-            variant: "success",
-            title: `${res.indexed_count} Gmail e-postası indekslendi`,
-            description: res.message,
-          });
-          await loadSources();
-        } else {
-          pushToast({
-            variant: "warning",
-            title: "Yeni Gmail e-postası yok",
-            description: res.message,
-          });
-        }
-        return res;
-      } catch (err) {
-        const message =
-          err instanceof ApiError
-            ? err.message
-            : `Backend sunucusuna (${API_BASE_URL}) ulaşılamadı.`;
-        pushToast({
-          variant: "error",
-          title: "Gmail senkronizasyonu başarısız",
-          description: message,
-        });
-        if (err instanceof ApiError && err.status === 401) {
-          void loadGoogleStatus();
-        }
-        return null;
-      } finally {
-        setIsSyncingGmail(false);
-      }
-    },
-    [loadGoogleStatus, loadSources, pushToast]
-  );
-
-  const handleSyncDrive = useCallback(
-    async (
-      payload: GoogleDriveSyncRequest
-    ): Promise<GoogleDriveSyncResponse | null> => {
-      setIsSyncingDrive(true);
-      try {
-        const res = await syncGoogleDriveFiles(payload);
-        if (res.status === "synced") {
-          pushToast({
-            variant: "success",
-            title: `${res.indexed_count} Google Drive belgesi indekslendi`,
-            description: res.message,
-          });
-          await loadSources();
-        } else {
-          pushToast({
-            variant: "warning",
-            title: "Yeni Google Drive belgesi yok",
-            description: res.message,
-          });
-        }
-        return res;
-      } catch (err) {
-        const message =
-          err instanceof ApiError
-            ? err.message
-            : `Backend sunucusuna (${API_BASE_URL}) ulaşılamadı.`;
-        pushToast({
-          variant: "error",
-          title: "Google Drive senkronizasyonu başarısız",
-          description: message,
-        });
-        if (err instanceof ApiError && err.status === 401) {
-          void loadGoogleStatus();
-        }
-        return null;
-      } finally {
-        setIsSyncingDrive(false);
-      }
-    },
-    [loadGoogleStatus, loadSources, pushToast]
   );
 
   const handleDisconnectGoogle = useCallback(
@@ -1028,10 +889,10 @@ export function AssistantShell() {
       <OutlookConnectModal
         open={outlookModalOpen}
         outlookStatus={outlookStatus}
-        isSyncing={isSyncingOutlook}
+        isSyncing={false}
         onClose={() => setOutlookModalOpen(false)}
         onStatusChange={setOutlookStatus}
-        onSyncEmails={handleSyncOutlook}
+        onRefreshSources={() => void loadSources()}
         onNotify={pushToast}
       />
 
@@ -1039,13 +900,12 @@ export function AssistantShell() {
         open={googleModalOpen}
         initialTab={googleModalTab}
         googleStatus={googleStatus}
-        isSyncingGmail={isSyncingGmail}
-        isSyncingDrive={isSyncingDrive}
+        isSyncingGmail={false}
+        isSyncingDrive={false}
         isDisconnecting={isDisconnectingGoogle}
         onClose={() => setGoogleModalOpen(false)}
         onStatusChange={setGoogleStatus}
-        onSyncGmail={handleSyncGmail}
-        onSyncDrive={handleSyncDrive}
+        onRefreshSources={() => void loadSources()}
         onDisconnect={handleDisconnectGoogle}
         onNotify={pushToast}
       />

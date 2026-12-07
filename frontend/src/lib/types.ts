@@ -51,14 +51,56 @@ export interface ChatResponse {
 
 export type TaskScope = "day" | "week" | "month";
 export type PlannerView = "today" | "week" | "month";
+export type EventColor =
+  | "indigo"
+  | "emerald"
+  | "amber"
+  | "rose"
+  | "sky"
+  | "violet";
 
 export interface PlannerTask {
   id: string;
   title: string;
   scope: TaskScope;
   date: string;
+  start_time: string | null;
+  end_time: string | null;
+  all_day: boolean;
+  color: EventColor;
+  notes: string;
   done: boolean;
   created_at: string;
+}
+
+export interface CalendarRangeResponse {
+  start: string;
+  end: string;
+  events: PlannerTask[];
+}
+
+export interface PlannerEventCreatePayload {
+  title: string;
+  date?: string;
+  scope?: TaskScope;
+  start_time?: string | null;
+  end_time?: string | null;
+  all_day?: boolean;
+  color?: EventColor;
+  notes?: string;
+  parse?: boolean;
+}
+
+export interface PlannerEventUpdatePayload {
+  title?: string;
+  date?: string;
+  scope?: TaskScope;
+  start_time?: string | null;
+  end_time?: string | null;
+  all_day?: boolean;
+  color?: EventColor;
+  notes?: string;
+  done?: boolean;
 }
 
 export interface PlannerGroup {
@@ -75,29 +117,65 @@ export interface PlannerTasksResponse {
   total_count: number;
 }
 
+export interface WeatherCityCandidate {
+  name: string;
+  admin1: string | null;
+  country: string | null;
+  latitude: number;
+  longitude: number;
+}
+
+export interface WeatherHour {
+  time: string;
+  hour_label: string;
+  temperature: number;
+  label: string;
+  icon: string;
+  precipitation_mm: number;
+  is_day: boolean;
+}
+
 export interface WeatherDay {
   date: string;
   weekday: string;
+  short_date: string;
   label: string;
   icon: string;
   temp_max: number;
   temp_min: number;
   rain_chance: number | null;
+  precipitation_sum_mm: number | null;
+  sunrise: string | null;
+  sunset: string | null;
+  uv_index_max: number | null;
+  wind_max_kmh: number | null;
 }
 
 export interface WeatherResponse {
   city: string;
   country: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  timezone: string | null;
   temperature: number;
   feels_like: number | null;
   label: string;
   icon: string;
+  is_day: boolean;
   humidity: number | null;
   wind_kmh: number | null;
+  wind_direction_deg: number | null;
+  wind_direction_label: string | null;
+  precipitation_mm: number | null;
   temp_max: number | null;
   temp_min: number | null;
   rain_chance: number | null;
+  sunrise: string | null;
+  sunset: string | null;
+  uv_index_max: number | null;
+  hourly: WeatherHour[];
   days: WeatherDay[];
+  observed_at: string;
   updated_at: string;
 }
 
@@ -121,11 +199,26 @@ export interface SourceSummary {
   chunk_count: number;
 }
 
+export interface SourceContentResponse {
+  content_hash: string;
+  filename: string;
+  source_type: string;
+  category: string;
+  upload_date: string;
+  sender: string | null;
+  chunk_count: number;
+  content: string;
+}
+
 export interface SourcesResponse {
   total_sources: number;
   total_chunks: number;
   categories: string[];
   source_types: string[];
+  type_counts?: Record<string, number>;
+  filtered_total?: number;
+  offset?: number;
+  has_more?: boolean;
   sources: SourceSummary[];
 }
 
@@ -337,4 +430,38 @@ export interface DesktopSyncResponse {
   skipped_count: number;
   redacted_items_count: number;
   chunks_added: number;
+}
+
+
+export type SyncJobSource = "gmail" | "outlook" | "google_drive" | "all";
+export type SyncJobStatus = "queued" | "running" | "completed" | "cancelled" | "failed";
+
+export interface SyncJobStartRequest {
+  source: SyncJobSource;
+  limit?: number | null;
+  category?: string | null;
+  query?: string | null;
+  exclude_promotions?: boolean;
+  exclude_security_emails?: boolean;
+  only_owned?: boolean;
+  redact_pii?: boolean;
+}
+
+export interface SyncJobState {
+  job_id: string;
+  source: SyncJobSource;
+  status: SyncJobStatus;
+  phase: string;
+  message: string;
+  total_discovered: number;
+  processed: number;
+  indexed: number;
+  duplicates: number;
+  skipped: number;
+  redacted: number;
+  chunks_added: number;
+  current_item: string;
+  started_at: string;
+  finished_at: string | null;
+  error: string | null;
 }

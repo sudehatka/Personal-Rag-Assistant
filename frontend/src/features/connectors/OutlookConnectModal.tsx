@@ -12,20 +12,25 @@ import {
   Loader2,
   RefreshCw,
   ShieldCheck,
+  Square,
   X,
 } from "lucide-react";
 import {
   API_BASE_URL,
   ApiError,
+  cancelSyncJob,
   fetchOutlookStatus,
+  fetchSyncJob,
   startOutlookAuth,
+  startSyncJob,
 } from "@/lib/api";
 import {
   DEFAULT_CATEGORIES,
   type OutlookAuthStartResponse,
   type OutlookStatusResponse,
-  type OutlookSyncResponse,
+  type SyncJobState,
 } from "@/lib/types";
+import { SyncJobProgressCard } from "./SyncJobProgressCard";
 
 interface OutlookConnectModalProps {
   open: boolean;
@@ -33,10 +38,7 @@ interface OutlookConnectModalProps {
   isSyncing: boolean;
   onClose: () => void;
   onStatusChange: (status: OutlookStatusResponse) => void;
-  onSyncEmails: (
-    limit: number,
-    category: string
-  ) => Promise<OutlookSyncResponse | null>;
+  onRefreshSources?: () => void;
   onNotify: (toast: {
     variant: "success" | "warning" | "error" | "info";
     title: string;
@@ -44,7 +46,7 @@ interface OutlookConnectModalProps {
   }) => void;
 }
 
-const SYNC_LIMIT_OPTIONS = [10, 25, 50] as const;
+const SYNC_LIMIT_OPTIONS = [0, 50, 200] as const;
 
 const CATEGORY_LABELS: Record<string, string> = {
   genel: "Genel",
@@ -59,7 +61,7 @@ export function OutlookConnectModal({
   isSyncing,
   onClose,
   onStatusChange,
-  onSyncEmails,
+  onRefreshSources,
   onNotify,
 }: OutlookConnectModalProps) {
   const [clientId, setClientId] = useState(
@@ -71,9 +73,16 @@ export function OutlookConnectModal({
   );
   const [copiedCode, setCopiedCode] = useState(false);
 
-  const [selectedLimit, setSelectedLimit] = useState<number>(25);
+  const [selectedLimit, setSelectedLimit] = useState<number>(0);
   const [selectedCategory, setSelectedCategory] = useState<string>("iş");
-  const [lastSync, setLastSync] = useState<OutlookSyncResponse | null>(null);
+  const [outlookJob, setOutlookJob] = useState<SyncJobState | null>(null);
+  const [startingJob, setStartingJob] = useState(false);
+
+  const jobRunning = Boolean(
+    outlookJob &&
+      (outlookJob.status === "queued" || outlookJob.status === "running")
+  );
+  const isBusy = isSyncing || startingJob || jobRunning;
 
   const isConnected = Boolean(outlookStatus?.connected);
   const isWaitingForAuth = Boolean(
@@ -105,13 +114,44 @@ export function OutlookConnectModal({
   useEffect(() => {
     if (!open) return;
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !isSyncing) {
+      if (event.key === "Escape" && !isBusy) {
         onClose();
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, isSyncing, onClose]);
+  }, [open, isBusy, onClose]);
+
+  // Aktif Outlook arka plan işini 1.2 sn aralıkla yokla
+  useEffect(() => {
+    if (!open || !jobRunning || !outlookJob?.job_id) return;
+    const jobId = outlookJob.job_id;
+    const timer = setInterval(() => {
+      void fetchSyncJob(jobId)
+        .then((next) => {
+          setOutlookJob(next);
+          if (next.status === "completed") {
+            onRefreshSources?.();
+            onNotify({
+              variant: next.indexed > 0 ? "success" : "info",
+              title:
+                next.indexed > 0
+                  ? `${next.indexed} Outlook e-postası indekslendi`
+                  : "Outlook senkronizasyonu tamamlandı",
+              description: next.message,
+            });
+          } else if (next.status === "failed") {
+            onNotify({
+              variant: "error",
+              title: "Outlook senkronizasyonu başarısız",
+              description: next.error ?? next.message,
+            });
+          }
+        })
+        .catch(() => {});
+    }, 1200);
+    return () => clearInterval(timer);
+  }, [open, jobRunning, outlookJob?.job_id, onRefreshSources, onNotify]);
 
   // Device Code onayı beklenirken arka planda 3 saniyede bir durumu yokla (polling)
   useEffect(() => {
@@ -201,9 +241,26 @@ export function OutlookConnectModal({
   };
 
   const handleSync = async () => {
-    const result = await onSyncEmails(selectedLimit, selectedCategory);
-    if (result) {
-      setLastSync(result);
+    setStartingJob(true);
+    try {
+      const job = await startSyncJob({
+        source: "outlook",
+        limit: selectedLimit,
+        category: selectedCategory,
+        redact_pii: true,
+      });
+      setOutlookJob(job);
+    } catch (err) {
+      onNotify({
+        variant: "error",
+        title: "Outlook senkronizasyonu başlatılamadı",
+        description:
+          err instanceof ApiError
+            ? err.message
+            : `Backend sunucusuna (${API_BASE_URL}) ulaşılamadı.`,
+      });
+    } finally {
+      setStartingJob(false);
     }
   };
 
@@ -463,7 +520,7 @@ export function OutlookConnectModal({
                               />
                             )}
                             <span className="relative z-10">
-                              Son {limit} mail
+                              {limit === 0 ? "Tümü (Sınırsız)" : `Son ${limit} mail`}
                             </span>
                           </button>
                         );
@@ -516,43 +573,42 @@ export function OutlookConnectModal({
                     </div>
                   </div>
 
-                  {/* Senkronize Et Butonu */}
-                  <button
-                    type="button"
-                    disabled={isSyncing}
-                    onClick={() => void handleSync()}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-950 transition-all hover:bg-white active:scale-[0.99] disabled:opacity-60"
-                  >
-                    {isSyncing ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Mailler çekilip indeksleniyor...</span>
-                      </>
-                    ) : (
-                      <>
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        <span>Mailleri Senkronize Et</span>
-                      </>
-                    )}
-                  </button>
-
-                  {lastSync && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className="rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs text-zinc-300"
+                  {/* Senkronize Et + İlerleme */}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleSync()}
+                      className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-zinc-100 px-4 py-2.5 text-xs font-semibold text-zinc-950 transition-all hover:bg-white active:scale-[0.99] disabled:opacity-60"
                     >
-                      <p className="font-medium text-zinc-100">
-                        {lastSync.message}
-                      </p>
-                      <p className="mt-1 font-mono text-[10px] text-zinc-500">
-                        Çekilen: {lastSync.fetched_count} · Yeni:{" "}
-                        {lastSync.indexed_count} · Mükerrer:{" "}
-                        {lastSync.duplicate_count} · Parça:{" "}
-                        {lastSync.chunks_added}
-                      </p>
-                    </motion.div>
-                  )}
+                      {jobRunning || startingJob ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Mailler çekilip indeksleniyor...</span>
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>Mailleri Senkronize Et</span>
+                        </>
+                      )}
+                    </button>
+
+                    {jobRunning && outlookJob?.job_id && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void cancelSyncJob(outlookJob.job_id).then(setOutlookJob)
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/30 bg-rose-500/15 px-3.5 py-2.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"
+                      >
+                        <Square className="h-3.5 w-3.5" />
+                        <span>Durdur</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {outlookJob && <SyncJobProgressCard job={outlookJob} />}
                 </>
               )}
 

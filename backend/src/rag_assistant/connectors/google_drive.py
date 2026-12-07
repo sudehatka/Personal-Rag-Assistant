@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import logging
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -120,24 +121,26 @@ class GoogleDriveConnector(BaseConnector):
             _, done = downloader.next_chunk()
         return buffer.getvalue()
 
-    def _fetch_drive_files(
+    def _list_drive_file_metas(
         self,
-        limit: int,
-        query: str | None = None,
-        only_owned: bool = True,
-    ) -> tuple[list[dict[str, Any]], int, int]:
-        """Drive API v3 üzerinden dosya metadata ve RAM içi ham baytlarını çeker."""
-        creds = self._auth.get_credentials(required_scope=self._settings.GOOGLE_DRIVE_SCOPE)
-        service = build("drive", "v3", credentials=creds, cache_discovery=False)
-
+        service: Any,
+        *,
+        limit: int | None,
+        query: str | None,
+        only_owned: bool,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> list[dict[str, Any]]:
         drive_query = self._build_drive_query(user_query=query, only_owned=only_owned)
-        max_bytes = self._settings.GOOGLE_DRIVE_MAX_FILE_MB * 1024 * 1024
+        unlimited = limit is None or limit <= 0
+        include_shared = not only_owned
 
         file_metas: list[dict[str, Any]] = []
         page_token: str | None = None
 
-        while len(file_metas) < limit:
-            batch_size = min(limit - len(file_metas), 100)
+        while unlimited or len(file_metas) < int(limit or 0):
+            if should_cancel and should_cancel():
+                break
+            batch_size = 100 if unlimited else min(int(limit or 0) - len(file_metas), 100)
             resp = (
                 service.files()
                 .list(
@@ -146,7 +149,8 @@ class GoogleDriveConnector(BaseConnector):
                     orderBy="modifiedTime desc",
                     fields="nextPageToken, files(id, name, mimeType, modifiedTime, size)",
                     pageToken=page_token,
-                    supportsAllDrives=False,
+                    supportsAllDrives=include_shared,
+                    includeItemsFromAllDrives=include_shared,
                 )
                 .execute()
             )
@@ -158,88 +162,60 @@ class GoogleDriveConnector(BaseConnector):
             if not page_token:
                 break
 
-        downloaded_items: list[dict[str, Any]] = []
-        skipped_unsupported = 0
-        skipped_oversized = 0
+        return file_metas if unlimited else file_metas[: int(limit or 0)]
 
-        for meta in file_metas[:limit]:
-            file_id = str(meta.get("id") or "").strip()
-            mime_type = str(meta.get("mimeType") or "").strip()
-            if not file_id or mime_type not in ALL_SUPPORTED_MIME_TYPES:
-                skipped_unsupported += 1
-                continue
+    def _download_single_meta(
+        self, service: Any, meta: dict[str, Any], max_bytes: int
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Tekil Drive dosyasini RAM'e indirir; basarisizsa ('unsupported' | 'oversized') doner."""
+        file_id = str(meta.get("id") or "").strip()
+        mime_type = str(meta.get("mimeType") or "").strip()
+        if not file_id or mime_type not in ALL_SUPPORTED_MIME_TYPES:
+            return None, "unsupported"
 
-            raw_size = meta.get("size")
-            if raw_size is not None:
-                try:
-                    if int(raw_size) > max_bytes:
-                        skipped_oversized += 1
-                        continue
-                except (TypeError, ValueError):
-                    pass
-
+        raw_size = meta.get("size")
+        if raw_size is not None:
             try:
-                if mime_type in GOOGLE_EXPORT_MIME_MAP:
-                    export_mime, _ = GOOGLE_EXPORT_MIME_MAP[mime_type]
-                    req = service.files().export_media(fileId=file_id, mimeType=export_mime)
-                    raw_bytes = self._download_request_to_bytes(req)
-                else:
-                    req = service.files().get_media(fileId=file_id)
-                    raw_bytes = self._download_request_to_bytes(req)
-            except Exception as exc:
-                logger.warning(
-                    "Google Drive dosyası indirilemedi (atlandı): %s", type(exc).__name__
-                )
-                skipped_unsupported += 1
-                continue
+                if int(raw_size) > max_bytes:
+                    return None, "oversized"
+            except (TypeError, ValueError):
+                pass
 
-            if len(raw_bytes) > max_bytes:
-                skipped_oversized += 1
-                continue
-            if not raw_bytes:
-                continue
+        try:
+            if mime_type in GOOGLE_EXPORT_MIME_MAP:
+                export_mime, _ = GOOGLE_EXPORT_MIME_MAP[mime_type]
+                req = service.files().export_media(fileId=file_id, mimeType=export_mime)
+                raw_bytes = self._download_request_to_bytes(req)
+            else:
+                req = service.files().get_media(fileId=file_id)
+                raw_bytes = self._download_request_to_bytes(req)
+        except Exception as exc:
+            logger.warning("Google Drive dosyası indirilemedi (atlandı): %s", type(exc).__name__)
+            return None, "unsupported"
 
-            downloaded_items.append(
-                {
-                    "id": file_id,
-                    "name": str(meta.get("name") or "Adsız Drive Belgesi"),
-                    "mimeType": mime_type,
-                    "modifiedTime": str(meta.get("modifiedTime") or ""),
-                    "raw_bytes": raw_bytes,
-                }
-            )
+        if len(raw_bytes) > max_bytes:
+            return None, "oversized"
+        if not raw_bytes:
+            return None, "empty"
 
-        return downloaded_items, skipped_unsupported, skipped_oversized
-
-    def fetch(
-        self,
-        limit: int = 20,
-        category: str | None = None,
-        query: str | None = None,
-        only_owned: bool = True,
-        redact_pii: bool = True,
-        files: list[dict[str, Any]] | None = None,
-    ) -> list[RawRecord]:
-        """Drive dosyalarını RAM'de çeker ve kararlı SHA-256 içerik özeti oluşturur."""
-        resolved_category = (category or "").strip() or self._settings.GOOGLE_DRIVE_DEFAULT_CATEGORY
-
-        if files is not None:
-            raw_files = files[:limit]
-            skipped_unsupported = 0
-            skipped_oversized = 0
-        else:
-            raw_files, skipped_unsupported, skipped_oversized = self._fetch_drive_files(
-                limit=limit,
-                query=query,
-                only_owned=only_owned,
-            )
-
-        self.last_stats = GoogleDriveLoadStats(
-            fetched_count=len(raw_files),
-            skipped_unsupported_count=skipped_unsupported,
-            skipped_oversized_count=skipped_oversized,
+        return (
+            {
+                "id": file_id,
+                "name": str(meta.get("name") or "Adsız Drive Belgesi"),
+                "mimeType": mime_type,
+                "modifiedTime": str(meta.get("modifiedTime") or ""),
+                "raw_bytes": raw_bytes,
+            },
+            None,
         )
 
+    def _items_to_records(
+        self,
+        raw_files: list[dict[str, Any]],
+        *,
+        category: str,
+        redact_pii: bool,
+    ) -> list[RawRecord]:
         now_iso = self.utc_now_iso()
         records: list[RawRecord] = []
 
@@ -264,7 +240,7 @@ class GoogleDriveConnector(BaseConnector):
                         "redact_pii": redact_pii,
                     },
                     filename=name,
-                    category=resolved_category,
+                    category=category,
                     content_hash=content_hash,
                     upload_date=modified_time or now_iso,
                     extra_metadata={
@@ -274,8 +250,183 @@ class GoogleDriveConnector(BaseConnector):
                     },
                 )
             )
-
         return records
+
+    def iter_document_batches(
+        self,
+        *,
+        limit: int | None = None,
+        category: str | None = None,
+        query: str | None = None,
+        only_owned: bool = False,
+        redact_pii: bool = True,
+        existing_file_ids: set[str] | None = None,
+        batch_size: int = 10,
+        should_cancel: Callable[[], bool] | None = None,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
+    ) -> Iterator[list[list[Document]]]:
+        """Google Drive dosyalarini parti parti RAM'e indirip dosya bazli gruplanmis Document uretir."""
+        resolved_category = (category or "").strip() or self._settings.GOOGLE_DRIVE_DEFAULT_CATEGORY
+        creds = self._auth.get_credentials(required_scope=self._settings.GOOGLE_DRIVE_SCOPE)
+        service = build("drive", "v3", credentials=creds, cache_discovery=False)
+
+        target_metas = self._list_drive_file_metas(
+            service,
+            limit=limit,
+            query=query,
+            only_owned=only_owned,
+            should_cancel=should_cancel,
+        )
+        known_ids = existing_file_ids or set()
+        max_bytes = self._settings.GOOGLE_DRIVE_MAX_FILE_MB * 1024 * 1024
+
+        pending_metas: list[dict[str, Any]] = []
+        already_indexed = 0
+        for meta in target_metas:
+            fid = str(meta.get("id") or "").strip()
+            if fid and fid in known_ids:
+                already_indexed += 1
+            else:
+                pending_metas.append(meta)
+
+        if on_progress:
+            on_progress(
+                {
+                    "phase": "fetch",
+                    "total_discovered": len(target_metas),
+                    "duplicates_pre": already_indexed,
+                    "processed": already_indexed,
+                }
+            )
+
+        self.last_stats = GoogleDriveLoadStats(fetched_count=len(target_metas))
+
+        for start in range(0, len(pending_metas), batch_size):
+            if should_cancel and should_cancel():
+                break
+            chunk_metas = pending_metas[start : start + batch_size]
+            downloaded_batch: list[dict[str, Any]] = []
+            batch_skipped = 0
+
+            for meta in chunk_metas:
+                if should_cancel and should_cancel():
+                    break
+                item, skip_reason = self._download_single_meta(service, meta, max_bytes)
+                if item is not None:
+                    downloaded_batch.append(item)
+                elif skip_reason == "oversized":
+                    self.last_stats.skipped_oversized_count += 1
+                    batch_skipped += 1
+                elif skip_reason == "unsupported":
+                    self.last_stats.skipped_unsupported_count += 1
+                    batch_skipped += 1
+                else:
+                    batch_skipped += 1
+
+            records = self._items_to_records(
+                downloaded_batch, category=resolved_category, redact_pii=redact_pii
+            )
+            file_groups: list[list[Document]] = []
+            redacted_in_batch = 0
+
+            for rec in records:
+                parsed = self.parse([rec])
+                docs = self.to_documents(parsed)
+                if docs:
+                    file_groups.append(docs)
+                if self.last_stats.redacted_items_count:
+                    redacted_in_batch += 1
+
+            if on_progress:
+                on_progress(
+                    {
+                        "phase": "index",
+                        "batch_fetched": len(chunk_metas),
+                        "batch_skipped": batch_skipped,
+                        "batch_redacted": redacted_in_batch,
+                        "current_item": (
+                            file_groups[0][0].metadata.get("filename", "") if file_groups else ""
+                        ),
+                    }
+                )
+            if file_groups:
+                yield file_groups
+
+    def _fetch_drive_files(
+        self,
+        limit: int | None,
+        query: str | None = None,
+        only_owned: bool = False,
+        existing_file_ids: set[str] | None = None,
+    ) -> tuple[list[dict[str, Any]], int, int]:
+        """Drive API v3 üzerinden sınırsız (limit=None/0) veya N dosya metadata ve RAM baytlarını çeker."""
+        creds = self._auth.get_credentials(required_scope=self._settings.GOOGLE_DRIVE_SCOPE)
+        service = build("drive", "v3", credentials=creds, cache_discovery=False)
+
+        target_metas = self._list_drive_file_metas(
+            service,
+            limit=limit,
+            query=query,
+            only_owned=only_owned,
+        )
+        max_bytes = self._settings.GOOGLE_DRIVE_MAX_FILE_MB * 1024 * 1024
+        known_ids = existing_file_ids or set()
+
+        downloaded_items: list[dict[str, Any]] = []
+        skipped_unsupported = 0
+        skipped_oversized = 0
+
+        for meta in target_metas:
+            file_id = str(meta.get("id") or "").strip()
+            if file_id and file_id in known_ids:
+                continue
+            item, skip_reason = self._download_single_meta(service, meta, max_bytes)
+            if item is not None:
+                downloaded_items.append(item)
+            elif skip_reason == "oversized":
+                skipped_oversized += 1
+            elif skip_reason == "unsupported":
+                skipped_unsupported += 1
+
+        return downloaded_items, skipped_unsupported, skipped_oversized
+
+    def fetch(
+        self,
+        limit: int | None = None,
+        category: str | None = None,
+        query: str | None = None,
+        only_owned: bool = False,
+        redact_pii: bool = True,
+        existing_file_ids: set[str] | None = None,
+        files: list[dict[str, Any]] | None = None,
+    ) -> list[RawRecord]:
+        """Drive dosyalarını RAM'de çeker ve kararlı SHA-256 içerik özeti oluşturur."""
+        resolved_category = (category or "").strip() or self._settings.GOOGLE_DRIVE_DEFAULT_CATEGORY
+        unlimited = limit is None or limit <= 0
+
+        if files is not None:
+            raw_files = files if unlimited else files[: int(limit or 0)]
+            skipped_unsupported = 0
+            skipped_oversized = 0
+        else:
+            raw_files, skipped_unsupported, skipped_oversized = self._fetch_drive_files(
+                limit=limit,
+                query=query,
+                only_owned=only_owned,
+                existing_file_ids=existing_file_ids,
+            )
+
+        self.last_stats = GoogleDriveLoadStats(
+            fetched_count=len(raw_files),
+            skipped_unsupported_count=skipped_unsupported,
+            skipped_oversized_count=skipped_oversized,
+        )
+
+        return self._items_to_records(
+            raw_files,
+            category=resolved_category,
+            redact_pii=redact_pii,
+        )
 
     def parse(self, raw_records: list[RawRecord]) -> list[ParsedContent]:
         """RAM içindeki Drive dosyalarını (PDF/DOCX/Docs/Sheets/Slides/TXT) metne dönüştürür."""

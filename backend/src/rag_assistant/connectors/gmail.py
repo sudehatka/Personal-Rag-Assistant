@@ -15,6 +15,7 @@ import base64
 import logging
 import re
 import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -146,26 +147,89 @@ class GmailConnector(BaseConnector):
             parts.append(f"({user_query.strip()})")
         return " ".join(parts)
 
-    def _fetch_gmail_messages(
+    def _messages_to_records(
         self,
-        limit: int,
-        query: str | None = None,
-        exclude_promotions: bool = True,
-    ) -> list[dict[str, Any]]:
-        """Gmail API v1 üzerinden en güncel N e-postayı salt-okunur olarak çeker."""
-        creds = self._auth.get_credentials(required_scope=self._settings.GOOGLE_GMAIL_SCOPE)
-        service = build("gmail", "v1", credentials=creds, cache_discovery=False)
+        raw_messages: list[dict[str, Any]],
+        *,
+        category: str,
+        exclude_security_emails: bool,
+        redact_pii: bool,
+    ) -> list[RawRecord]:
+        now_iso = self.utc_now_iso()
+        records: list[RawRecord] = []
+        for msg in raw_messages:
+            if not isinstance(msg, dict):
+                continue
 
+            msg_id = str(msg.get("id") or "").strip()
+            payload = msg.get("payload") or {}
+            headers = _extract_headers_map(payload) if isinstance(payload, dict) else {}
+
+            subject = headers.get("subject") or "(Konusuz E-posta)"
+            received_iso = _internal_date_to_iso(msg.get("internalDate")) or now_iso
+            snippet = str(msg.get("snippet") or "")
+
+            hash_basis = (
+                f"gmail|{msg_id}|{msg.get('internalDate', '')}|{subject}|{snippet}|{redact_pii}"
+            )
+            content_hash = self.compute_sha256(hash_basis.encode("utf-8"))
+
+            records.append(
+                RawRecord(
+                    payload={
+                        "message": msg,
+                        "exclude_security_emails": exclude_security_emails,
+                        "redact_pii": redact_pii,
+                    },
+                    filename=_build_gmail_filename(subject, msg_id),
+                    category=category,
+                    content_hash=content_hash,
+                    upload_date=received_iso,
+                    extra_metadata={
+                        "gmail_id": msg_id,
+                        "pii_redacted": bool(redact_pii),
+                    },
+                )
+            )
+        return records
+
+    @staticmethod
+    def _get_message_with_retry(service: Any, msg_id: str) -> dict[str, Any] | None:
+        for attempt in range(5):
+            try:
+                msg = (
+                    service.users().messages().get(userId="me", id=msg_id, format="full").execute()
+                )
+                return msg if isinstance(msg, dict) else None
+            except Exception as exc:
+                err_str = str(exc)
+                if "rateLimitExceeded" in err_str or "429" in err_str or "403" in err_str:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise
+        return None
+
+    def _list_message_refs(
+        self,
+        service: Any,
+        *,
+        limit: int | None,
+        query: str | None,
+        exclude_promotions: bool,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> list[dict[str, Any]]:
         gmail_query = self._build_search_query(
             user_query=query,
             exclude_promotions=exclude_promotions,
         )
-
+        unlimited = limit is None or limit <= 0
         message_refs: list[dict[str, Any]] = []
         page_token: str | None = None
 
-        while len(message_refs) < limit:
-            batch_size = min(limit - len(message_refs), 100)
+        while unlimited or len(message_refs) < int(limit or 0):
+            if should_cancel and should_cancel():
+                break
+            batch_size = 500 if unlimited else min(int(limit or 0) - len(message_refs), 500)
             req_kwargs: dict[str, Any] = {
                 "userId": "me",
                 "maxResults": batch_size,
@@ -184,97 +248,165 @@ class GmailConnector(BaseConnector):
             if not page_token:
                 break
 
-        detailed: list[dict[str, Any]] = []
-        for idx, ref in enumerate(message_refs[:limit]):
-            msg_id = str(ref.get("id") or "").strip()
-            if not msg_id:
-                continue
-            if idx > 0 and idx % 20 == 0:
-                time.sleep(0.5)
+        return message_refs if unlimited else message_refs[: int(limit or 0)]
 
-            msg = None
-            for attempt in range(3):
-                try:
-                    msg = (
-                        service.users()
-                        .messages()
-                        .get(userId="me", id=msg_id, format="full")
-                        .execute()
-                    )
+    def iter_document_batches(
+        self,
+        *,
+        limit: int | None = None,
+        category: str | None = None,
+        query: str | None = None,
+        exclude_promotions: bool = False,
+        exclude_security_emails: bool = False,
+        redact_pii: bool = True,
+        existing_message_ids: set[str] | None = None,
+        batch_size: int = 25,
+        should_cancel: Callable[[], bool] | None = None,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
+    ) -> Iterator[list[Document]]:
+        """Gmail gelen kutusu ve bildirimleri parti parti okuyup Document listesi uretir."""
+        resolved_category = (category or "").strip() or self._settings.GMAIL_DEFAULT_CATEGORY
+        creds = self._auth.get_credentials(required_scope=self._settings.GOOGLE_GMAIL_SCOPE)
+        service = build("gmail", "v1", credentials=creds, cache_discovery=False)
+
+        target_refs = self._list_message_refs(
+            service,
+            limit=limit,
+            query=query,
+            exclude_promotions=exclude_promotions,
+            should_cancel=should_cancel,
+        )
+        known_ids = existing_message_ids or set()
+
+        pending_ids: list[str] = []
+        already_indexed = 0
+        for ref in target_refs:
+            mid = str(ref.get("id") or "").strip()
+            if not mid:
+                continue
+            if mid in known_ids:
+                already_indexed += 1
+            else:
+                pending_ids.append(mid)
+
+        if on_progress:
+            on_progress(
+                {
+                    "phase": "fetch",
+                    "total_discovered": len(target_refs),
+                    "duplicates_pre": already_indexed,
+                    "processed": already_indexed,
+                }
+            )
+
+        self.last_stats = GmailLoadStats(fetched_count=len(target_refs))
+        fetched_calls = 0
+
+        for start in range(0, len(pending_ids), batch_size):
+            if should_cancel and should_cancel():
+                break
+            chunk_ids = pending_ids[start : start + batch_size]
+            raw_batch: list[dict[str, Any]] = []
+            for msg_id in chunk_ids:
+                if should_cancel and should_cancel():
                     break
-                except Exception as exc:
-                    if "rateLimitExceeded" in str(exc) or "429" in str(exc):
-                        time.sleep(2.0 * (attempt + 1))
-                        continue
-                    raise
-            if isinstance(msg, dict):
+                if fetched_calls > 0 and fetched_calls % 20 == 0:
+                    time.sleep(0.35)
+                msg = self._get_message_with_retry(service, msg_id)
+                fetched_calls += 1
+                if msg is not None:
+                    raw_batch.append(msg)
+
+            if not raw_batch:
+                continue
+            records = self._messages_to_records(
+                raw_batch,
+                category=resolved_category,
+                exclude_security_emails=exclude_security_emails,
+                redact_pii=redact_pii,
+            )
+            parsed = self.parse(records)
+            docs = self.to_documents(parsed)
+            if on_progress:
+                on_progress(
+                    {
+                        "phase": "index",
+                        "batch_fetched": len(raw_batch),
+                        "batch_skipped": self.last_stats.skipped_security_count,
+                        "batch_redacted": self.last_stats.redacted_items_count,
+                        "current_item": docs[0].metadata.get("filename", "") if docs else "",
+                    }
+                )
+            if docs:
+                yield docs
+
+    def _fetch_gmail_messages(
+        self,
+        limit: int | None,
+        query: str | None = None,
+        exclude_promotions: bool = True,
+        existing_message_ids: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Gmail API v1 üzerinden sınırsız (limit=None/0) veya N adet e-postayı çeker."""
+        creds = self._auth.get_credentials(required_scope=self._settings.GOOGLE_GMAIL_SCOPE)
+        service = build("gmail", "v1", credentials=creds, cache_discovery=False)
+
+        target_refs = self._list_message_refs(
+            service,
+            limit=limit,
+            query=query,
+            exclude_promotions=exclude_promotions,
+        )
+        known_ids = existing_message_ids or set()
+        detailed: list[dict[str, Any]] = []
+        fetched_calls = 0
+
+        for ref in target_refs:
+            msg_id = str(ref.get("id") or "").strip()
+            if not msg_id or msg_id in known_ids:
+                continue
+            if fetched_calls > 0 and fetched_calls % 20 == 0:
+                time.sleep(0.45)
+
+            msg = self._get_message_with_retry(service, msg_id)
+            fetched_calls += 1
+            if msg is not None:
                 detailed.append(msg)
 
         return detailed
 
     def fetch(
         self,
-        limit: int = 25,
+        limit: int | None = None,
         category: str | None = None,
         query: str | None = None,
-        exclude_promotions: bool = True,
-        exclude_security_emails: bool = True,
+        exclude_promotions: bool = False,
+        exclude_security_emails: bool = False,
         redact_pii: bool = True,
+        existing_message_ids: set[str] | None = None,
         messages: list[dict[str, Any]] | None = None,
     ) -> list[RawRecord]:
         """Gmail'den ham e-posta kayıtlarını çeker ve kararlı SHA-256 özeti oluşturur."""
         resolved_category = (category or "").strip() or self._settings.GMAIL_DEFAULT_CATEGORY
+        unlimited = limit is None or limit <= 0
         raw_messages = (
-            messages[:limit]
+            (messages if unlimited else messages[: int(limit or 0)])
             if messages is not None
             else self._fetch_gmail_messages(
                 limit=limit,
                 query=query,
                 exclude_promotions=exclude_promotions,
+                existing_message_ids=existing_message_ids,
             )
         )
 
         self.last_stats = GmailLoadStats(fetched_count=len(raw_messages))
-        now_iso = self.utc_now_iso()
-        records: list[RawRecord] = []
-
-        for msg in raw_messages:
-            if not isinstance(msg, dict):
-                continue
-
-            msg_id = str(msg.get("id") or "").strip()
-            payload = msg.get("payload") or {}
-            headers = _extract_headers_map(payload) if isinstance(payload, dict) else {}
-
-            subject = headers.get("subject") or "(Konusuz E-posta)"
-            received_iso = _internal_date_to_iso(msg.get("internalDate")) or now_iso
-            snippet = str(msg.get("snippet") or "")
-
-            # Mükerrer kaydı önlemek için kararlı SHA-256 özeti
-            hash_basis = (
-                f"gmail|{msg_id}|{msg.get('internalDate', '')}|{subject}|{snippet}|{redact_pii}"
-            )
-            content_hash = self.compute_sha256(hash_basis.encode("utf-8"))
-
-            records.append(
-                RawRecord(
-                    payload={
-                        "message": msg,
-                        "exclude_security_emails": exclude_security_emails,
-                        "redact_pii": redact_pii,
-                    },
-                    filename=_build_gmail_filename(subject, msg_id),
-                    category=resolved_category,
-                    content_hash=content_hash,
-                    upload_date=received_iso,
-                    extra_metadata={
-                        "gmail_id": msg_id,
-                        "pii_redacted": bool(redact_pii),
-                    },
-                )
-            )
-
-        return records
+        return self._messages_to_records(
+            raw_messages,
+            category=resolved_category,
+            exclude_security_emails=exclude_security_emails,
+            redact_pii=redact_pii,
+        )
 
     def parse(self, raw_records: list[RawRecord]) -> list[ParsedContent]:
         """MIME e-posta içeriğini temizler, güvenlik postalarını eler ve PII maskelemesi uygular."""

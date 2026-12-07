@@ -1,9 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { BookOpen, ChevronDown, FileText, Tag } from "lucide-react";
-import type { SourceMetadata } from "@/lib/types";
+import {
+  BookOpen,
+  Check,
+  ChevronDown,
+  Copy,
+  Eye,
+  FileText,
+  Loader2,
+  Tag,
+  X,
+} from "lucide-react";
+import { fetchSourceContent } from "@/lib/api";
+import type { SourceContentResponse, SourceMetadata } from "@/lib/types";
 
 interface SourceBadgesProps {
   sources: SourceMetadata[];
@@ -22,13 +33,75 @@ function formatUploadDate(iso: string): string {
   }).format(date);
 }
 
+function sourceTypeLabel(sourceType: string): string {
+  switch (sourceType) {
+    case "desktop":
+      return "Masaüstü";
+    case "local_file":
+      return "Yerel Dosya";
+    case "linkedin":
+      return "LinkedIn";
+    case "outlook":
+      return "Outlook";
+    case "gmail":
+      return "Gmail";
+    case "google_drive":
+      return "Google Drive";
+    default:
+      return sourceType;
+  }
+}
+
 export function SourceBadges({ sources }: SourceBadgesProps) {
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const [viewerLoading, setViewerLoading] = useState(false);
+  const [viewerError, setViewerError] = useState<string | null>(null);
+  const [viewerData, setViewerData] = useState<SourceContentResponse | null>(
+    null
+  );
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!viewerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setViewerOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [viewerOpen]);
 
   if (!sources || sources.length === 0) return null;
 
   const activeSource =
     selectedIndex !== null ? sources[selectedIndex] ?? null : null;
+
+  const handleOpenFullContent = async (src: SourceMetadata) => {
+    if (!src.content_hash) return;
+    setViewerOpen(true);
+    setViewerLoading(true);
+    setViewerError(null);
+    setViewerData(null);
+    try {
+      const data = await fetchSourceContent(src.content_hash);
+      setViewerData(data);
+    } catch {
+      setViewerError("Belge veya e-posta içeriği yüklenemedi.");
+    } finally {
+      setViewerLoading(false);
+    }
+  };
+
+  const handleCopyContent = async () => {
+    if (!viewerData?.content) return;
+    try {
+      await navigator.clipboard.writeText(viewerData.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Kopyalama desteklenmiyorsa sessizce gec
+    }
+  };
 
   return (
     <div className="mt-3.5 border-t border-white/[0.07] pt-3">
@@ -87,7 +160,7 @@ export function SourceBadges({ sources }: SourceBadgesProps) {
           >
             <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3 text-xs backdrop-blur-md">
               <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
-                <MetaField label="Dosya Adı" value={activeSource.filename} />
+                <MetaField label="Dosya / Konu" value={activeSource.filename} />
                 <MetaField
                   label="Kategori"
                   value={activeSource.category}
@@ -95,21 +168,7 @@ export function SourceBadges({ sources }: SourceBadgesProps) {
                 />
                 <MetaField
                   label="Kaynak Türü"
-                  value={
-                    activeSource.source_type === "desktop"
-                      ? "Masaüstü"
-                      : activeSource.source_type === "local_file"
-                        ? "Yerel Dosya"
-                        : activeSource.source_type === "linkedin"
-                          ? "LinkedIn"
-                          : activeSource.source_type === "outlook"
-                            ? "Outlook"
-                            : activeSource.source_type === "gmail"
-                              ? "Gmail"
-                              : activeSource.source_type === "google_drive"
-                                ? "Google Drive"
-                                : activeSource.source_type
-                  }
+                  value={sourceTypeLabel(activeSource.source_type)}
                 />
                 {activeSource.page !== null && (
                   <MetaField label="Sayfa" value={`Sayfa ${activeSource.page}`} />
@@ -119,8 +178,106 @@ export function SourceBadges({ sources }: SourceBadgesProps) {
                   value={formatUploadDate(activeSource.upload_date)}
                 />
               </div>
+
+              {activeSource.content_hash && (
+                <div className="mt-3 flex justify-end border-t border-white/[0.07] pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenFullContent(activeSource)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-400/30 bg-indigo-500/15 px-3 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:bg-indigo-500/25"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>Tam İçeriği Görüntüle</span>
+                  </button>
+                </div>
+              )}
             </div>
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Tam Belge / E-posta Görüntüleyici Modalı */}
+      <AnimatePresence>
+        {viewerOpen && (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setViewerOpen(false)}
+              className="fixed inset-0 bg-black/75 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ duration: 0.16 }}
+              className="relative z-10 flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-zinc-950 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-white/10 px-4 py-3">
+                <div className="min-w-0">
+                  <h3 className="truncate text-sm font-semibold text-zinc-100">
+                    {viewerData?.filename ?? activeSource?.filename ?? "Kaynak"}
+                  </h3>
+                  {viewerData && (
+                    <p className="mt-0.5 text-[11px] text-zinc-400">
+                      {sourceTypeLabel(viewerData.source_type)} ·{" "}
+                      {formatUploadDate(viewerData.upload_date)}
+                      {viewerData.sender ? ` · ${viewerData.sender}` : ""} ·{" "}
+                      {viewerData.chunk_count} parça
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {viewerData && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyContent()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:bg-white/[0.06]"
+                    >
+                      {copied ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          <span className="text-emerald-300">Kopyalandı</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>Kopyala</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setViewerOpen(false)}
+                    aria-label="Kapat"
+                    className="rounded-lg p-1 text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                {viewerLoading ? (
+                  <div className="flex items-center justify-center gap-2 py-12 text-xs text-zinc-400">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>İçerik yükleniyor…</span>
+                  </div>
+                ) : viewerError ? (
+                  <p className="py-8 text-center text-xs text-rose-400">
+                    {viewerError}
+                  </p>
+                ) : (
+                  <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-zinc-200">
+                    {viewerData?.content}
+                  </pre>
+                )}
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
     </div>

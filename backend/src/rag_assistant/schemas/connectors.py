@@ -32,7 +32,11 @@ class OutlookAuthStartResponse(BaseModel):
 
 
 class OutlookSyncRequest(BaseModel):
-    limit: int = Field(default=25, ge=1, le=200)
+    limit: int | None = Field(
+        default=None,
+        ge=0,
+        description="Çekilecek en fazla e-posta sayısı (0 veya boş = sınırsız / tümü)",
+    )
     category: str = Field(default="iş")
     query: str | None = Field(default=None, max_length=200)
     redact_pii: bool = Field(default=True, description="Hassas verileri otomatik maskele")
@@ -90,11 +94,15 @@ class GoogleDisconnectResponse(BaseModel):
 
 
 class GmailSyncRequest(BaseModel):
-    limit: int = Field(default=25, ge=1, le=300)
+    limit: int | None = Field(
+        default=None,
+        ge=0,
+        description="Çekilecek en fazla e-posta sayısı (0 veya boş = sınırsız / tümü)",
+    )
     category: str = Field(default="kişisel")
     query: str | None = Field(default=None, max_length=200)
-    exclude_promotions: bool = Field(default=True)
-    exclude_security_emails: bool = Field(default=True)
+    exclude_promotions: bool = Field(default=False)
+    exclude_security_emails: bool = Field(default=False)
     redact_pii: bool = Field(default=True)
 
 
@@ -112,10 +120,14 @@ class GmailSyncResponse(BaseModel):
 
 
 class GoogleDriveSyncRequest(BaseModel):
-    limit: int = Field(default=20, ge=1, le=500)
+    limit: int | None = Field(
+        default=None,
+        ge=0,
+        description="Çekilecek en fazla dosya sayısı (0 veya boş = sınırsız / tümü)",
+    )
     category: str = Field(default="iş")
     query: str | None = Field(default=None, max_length=200)
-    only_owned: bool = Field(default=True)
+    only_owned: bool = Field(default=False)
     redact_pii: bool = Field(default=True)
 
 
@@ -171,3 +183,37 @@ class DesktopSyncResponse(BaseModel):
     skipped_count: int
     redacted_items_count: int = 0
     chunks_added: int
+
+
+SyncJobSource = Literal["gmail", "outlook", "google_drive", "all"]
+SyncJobStatus = Literal["queued", "running", "completed", "cancelled", "failed"]
+
+
+class SyncJobStartRequest(BaseModel):
+    source: SyncJobSource
+    limit: int | None = Field(default=None, ge=0)
+    category: str | None = Field(default=None, max_length=60)
+    query: str | None = Field(default=None, max_length=200)
+    exclude_promotions: bool = Field(default=False)
+    exclude_security_emails: bool = Field(default=False)
+    only_owned: bool = Field(default=False)
+    redact_pii: bool = Field(default=True)
+
+
+class SyncJobState(BaseModel):
+    job_id: str
+    source: SyncJobSource
+    status: SyncJobStatus
+    phase: str
+    message: str
+    total_discovered: int = 0
+    processed: int = 0
+    indexed: int = 0
+    duplicates: int = 0
+    skipped: int = 0
+    redacted: int = 0
+    chunks_added: int = 0
+    current_item: str = ""
+    started_at: str
+    finished_at: str | None = None
+    error: str | None = None

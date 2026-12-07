@@ -1,5 +1,6 @@
 import type { ChatSession } from "./chatHistory";
 import type {
+  CalendarRangeResponse,
   ChatRequest,
   ChatResponse,
   DesktopConfigUpdateRequest,
@@ -17,13 +18,19 @@ import type {
   OutlookAuthStartResponse,
   OutlookStatusResponse,
   OutlookSyncResponse,
+  PlannerEventCreatePayload,
+  PlannerEventUpdatePayload,
   PlannerTask,
   PlannerTasksResponse,
   PlannerView,
+  SourceContentResponse,
   SourceMetadata,
   SourcesResponse,
+  SyncJobStartRequest,
+  SyncJobState,
   TaskScope,
   UploadResponse,
+  WeatherCityCandidate,
   WeatherResponse,
 } from "./types";
 
@@ -73,12 +80,44 @@ export async function fetchHealth(): Promise<HealthResponse> {
   return parseResponse<HealthResponse>(response);
 }
 
-export async function fetchSources(): Promise<SourcesResponse> {
-  const response = await fetch(`${API_BASE_URL}/api/sources`, {
+export async function fetchSources(params?: {
+  sourceType?: string;
+  category?: string;
+  q?: string;
+  offset?: number;
+  limit?: number;
+}): Promise<SourcesResponse> {
+  const qs = new URLSearchParams();
+  if (params?.sourceType && params.sourceType !== "all") {
+    qs.set("source_type", params.sourceType);
+  }
+  if (params?.category) qs.set("category", params.category);
+  if (params?.q && params.q.trim()) qs.set("q", params.q.trim());
+  if (params?.offset !== undefined && params.offset > 0) {
+    qs.set("offset", String(params.offset));
+  }
+  if (params?.limit !== undefined && params.limit > 0) {
+    qs.set("limit", String(params.limit));
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const response = await fetch(`${API_BASE_URL}/api/sources${suffix}`, {
     method: "GET",
     cache: "no-store",
   });
   return parseResponse<SourcesResponse>(response);
+}
+
+export async function fetchSourceContent(
+  contentHash: string
+): Promise<SourceContentResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/sources/${encodeURIComponent(contentHash)}/content`,
+    {
+      method: "GET",
+      cache: "no-store",
+    }
+  );
+  return parseResponse<SourceContentResponse>(response);
 }
 
 export async function updateSourceCategory(
@@ -435,6 +474,41 @@ export async function syncGoogleDriveFiles(
   return parseResponse<GoogleDriveSyncResponse>(response);
 }
 
+export async function startSyncJob(
+  payload: SyncJobStartRequest
+): Promise<SyncJobState> {
+  const response = await fetch(`${API_BASE_URL}/api/connectors/jobs/start`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<SyncJobState>(response);
+}
+
+export async function fetchSyncJobs(): Promise<SyncJobState[]> {
+  const response = await fetch(`${API_BASE_URL}/api/connectors/jobs`, {
+    method: "GET",
+    cache: "no-store",
+  });
+  return parseResponse<SyncJobState[]>(response);
+}
+
+export async function fetchSyncJob(jobId: string): Promise<SyncJobState> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/connectors/jobs/${encodeURIComponent(jobId)}`,
+    { method: "GET", cache: "no-store" }
+  );
+  return parseResponse<SyncJobState>(response);
+}
+
+export async function cancelSyncJob(jobId: string): Promise<SyncJobState> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/connectors/jobs/${encodeURIComponent(jobId)}/cancel`,
+    { method: "POST" }
+  );
+  return parseResponse<SyncJobState>(response);
+}
+
 // ---------------------------------------------------------------------------
 // Planlayıcı: yapılacaklar ve hava durumu
 // ---------------------------------------------------------------------------
@@ -449,28 +523,52 @@ export async function fetchPlannerTasks(
   return parseResponse<PlannerTasksResponse>(response);
 }
 
-export async function createPlannerTask(
-  title: string,
-  scope: TaskScope
+export async function fetchCalendarRange(
+  start: string,
+  end: string
+): Promise<CalendarRangeResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/planner/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+    { method: "GET", cache: "no-store" }
+  );
+  return parseResponse<CalendarRangeResponse>(response);
+}
+
+export async function createCalendarEvent(
+  payload: PlannerEventCreatePayload
 ): Promise<{ task: PlannerTask; created: boolean; message: string }> {
   const response = await fetch(`${API_BASE_URL}/api/planner/tasks`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title, scope, parse: true }),
+    body: JSON.stringify(payload),
   });
   return parseResponse(response);
+}
+
+export async function updateCalendarEvent(
+  id: string,
+  payload: PlannerEventUpdatePayload
+): Promise<PlannerTask> {
+  const response = await fetch(`${API_BASE_URL}/api/planner/tasks/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<PlannerTask>(response);
+}
+
+export async function createPlannerTask(
+  title: string,
+  scope: TaskScope
+): Promise<{ task: PlannerTask; created: boolean; message: string }> {
+  return createCalendarEvent({ title, scope, parse: true });
 }
 
 export async function setPlannerTaskDone(
   id: string,
   done: boolean
 ): Promise<PlannerTask> {
-  const response = await fetch(`${API_BASE_URL}/api/planner/tasks/${id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ done }),
-  });
-  return parseResponse<PlannerTask>(response);
+  return updateCalendarEvent(id, { done });
 }
 
 export async function deletePlannerTask(id: string): Promise<void> {
@@ -482,19 +580,37 @@ export async function deletePlannerTask(id: string): Promise<void> {
   }
 }
 
-export async function fetchWeather(): Promise<WeatherResponse> {
-  const response = await fetch(`${API_BASE_URL}/api/planner/weather`, {
+export async function fetchWeather(force: boolean = false): Promise<WeatherResponse> {
+  const qs = force ? "?force=true" : "";
+  const response = await fetch(`${API_BASE_URL}/api/planner/weather${qs}`, {
     method: "GET",
     cache: "no-store",
   });
   return parseResponse<WeatherResponse>(response);
 }
 
-export async function saveWeatherCity(city: string): Promise<{ city: string }> {
+export async function searchWeatherCities(
+  query: string
+): Promise<WeatherCityCandidate[]> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/planner/weather/search?q=${encodeURIComponent(query)}`,
+    { method: "GET", cache: "no-store" }
+  );
+  return parseResponse<WeatherCityCandidate[]>(response);
+}
+
+export async function saveWeatherCity(
+  city: string,
+  coords?: { latitude: number; longitude: number }
+): Promise<{ city: string; latitude?: number | null; longitude?: number | null }> {
   const response = await fetch(`${API_BASE_URL}/api/planner/settings`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ city }),
+    body: JSON.stringify({
+      city,
+      latitude: coords?.latitude ?? null,
+      longitude: coords?.longitude ?? null,
+    }),
   });
-  return parseResponse<{ city: string }>(response);
+  return parseResponse(response);
 }
