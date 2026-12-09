@@ -129,6 +129,9 @@ class Settings(BaseSettings):
     GOOGLE_GMAIL_SCOPE: str = "https://www.googleapis.com/auth/gmail.readonly"
     GOOGLE_DRIVE_SCOPE: str = "https://www.googleapis.com/auth/drive.readonly"
     GMAIL_DEFAULT_CATEGORY: str = "kişisel"
+    # E-posta eklerini (PDF, DOCX, PPTX, XLSX, TXT, MD, CSV) RAM'de okuyup e-postayla birlikte indeksle
+    GMAIL_INDEX_ATTACHMENTS: bool = True
+    GMAIL_ATTACHMENT_MAX_MB: int = 10
     GOOGLE_DRIVE_DEFAULT_CATEGORY: str = "iş"
     GOOGLE_DRIVE_MAX_FILE_MB: int = int(_RAG_YAML.get("google_drive_max_file_mb", 20))
 
