@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "rag-assistant"
 version = "2.0.0"
 description = "Gizlilik odakli, yerel Ollama + ChromaDB tabanli Kisisel RAG Asistani Backend API"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
