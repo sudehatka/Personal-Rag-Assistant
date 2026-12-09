@@ -80,6 +80,8 @@ class GoogleAuthManager:
             section = payload.get("installed") or payload.get("web")
             return isinstance(section, dict) and bool(section.get("client_id"))
         except Exception:
+            # Durum sorgusunda sık çağrılır: debug seviyesi, log dosyasını doldurmasın.
+            logger.debug("credentials.json okunamadı veya geçersiz: %s", creds_path, exc_info=True)
             return False
 
     def _prune_expired_pending(self) -> None:
@@ -150,7 +152,7 @@ class GoogleAuthManager:
                     if isinstance(raw.get("scopes"), list):
                         scopes = [str(s) for s in raw["scopes"]]
                 except Exception:
-                    pass
+                    logger.warning("token.json içindeki scope bilgisi okunamadı.", exc_info=True)
         return sorted(set(scopes))
 
     def _fetch_account_identity(

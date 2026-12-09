@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 import time
@@ -19,6 +20,8 @@ from rag_assistant.schemas.planner import (
     WeatherHour,
     WeatherResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
@@ -145,7 +148,9 @@ def load_planner_settings() -> PlannerSettings:
                     longitude=float(lon) if lon is not None else None,
                 )
         except Exception:
-            pass
+            logger.warning(
+                "Planlayıcı şehir ayarı okunamadı, varsayılan şehir kullanılıyor.", exc_info=True
+            )
     return PlannerSettings(
         city=DEFAULT_CITY,
         latitude=DEFAULT_LATITUDE,

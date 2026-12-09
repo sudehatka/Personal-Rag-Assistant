@@ -66,7 +66,7 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -e ".[dev]"
 copy .env.example .env
-uvicorn rag_assistant.main:app --host 0.0.0.0 --port 8010 --reload
+uvicorn rag_assistant.main:app --host 127.0.0.1 --port 8010 --reload
 ```
 
 > Google (Gmail / Drive) entegrasyonu için Google Cloud Console'dan indirdiğiniz Masaüstü Uygulaması OAuth JSON dosyasını `backend/credentials.json` olarak ekleyin (`.gitignore` tarafından korunur).

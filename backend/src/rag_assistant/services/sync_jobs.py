@@ -155,6 +155,9 @@ class SyncJobManager:
             else:
                 drive_after_outlook = False
         except Exception:
+            logger.warning(
+                "Google bağlantı durumu alınamadı, Gmail/Drive atlanıyor.", exc_info=True
+            )
             drive_after_outlook = False
 
         try:
@@ -162,7 +165,7 @@ class SyncJobManager:
             if o_status.connected:
                 sources.append("outlook")
         except Exception:
-            pass
+            logger.warning("Outlook bağlantı durumu alınamadı, Outlook atlanıyor.", exc_info=True)
 
         if drive_after_outlook:
             sources.append("google_drive")
