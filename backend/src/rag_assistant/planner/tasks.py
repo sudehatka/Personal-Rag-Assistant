@@ -6,6 +6,7 @@ Veriler yalnızca cihazdaki `./data/planner/tasks.json` dosyasında tutulur.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from rag_assistant.core.safe_io import quarantine_corrupt_file
 from rag_assistant.core.settings import settings
 from rag_assistant.schemas.planner import (
     CalendarRangeResponse,
@@ -22,6 +24,8 @@ from rag_assistant.schemas.planner import (
     PlannerTask,
     PlannerTasksResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 MONTHS_TR = [
     "ocak",
@@ -261,11 +265,16 @@ class TaskStore:
             return []
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, list):
-                return []
-            return [self._normalize(item) for item in data if isinstance(item, dict)]
-        except Exception:
+        except (OSError, ValueError):
+            # Boş liste dönüp sonraki yazmada dosyayı ezmek tüm görevleri silerdi: önce yedekle.
+            logger.exception("Görev dosyası okunamadı: %s", path)
+            quarantine_corrupt_file(path)
             return []
+        if not isinstance(data, list):
+            logger.error("Görev dosyası beklenen formatta değil (liste değil): %s", path)
+            quarantine_corrupt_file(path)
+            return []
+        return [self._normalize(item) for item in data if isinstance(item, dict)]
 
     def _write(self, items: list[dict[str, Any]]) -> None:
         path = self._path

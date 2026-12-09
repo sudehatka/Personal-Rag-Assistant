@@ -54,8 +54,9 @@ def _prewarm_ollama_models(app_settings: Settings) -> None:
             app_settings.LLM_MODEL,
             app_settings.EMBEDDING_MODEL,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        # Ollama kapalıyken açılış sık görülür: traceback yerine kısa uyarı yeterli.
+        logger.warning("Ollama ısıtma başarısız (Ollama çalışıyor mu? %s): %s", base, exc)
 
 
 def create_app(
