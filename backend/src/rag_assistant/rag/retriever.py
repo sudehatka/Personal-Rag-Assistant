@@ -46,6 +46,19 @@ _FOLLOWUP_REF_RE = re.compile(
 )
 _COUNT_RE = re.compile(r"\bson\s+(\d{1,2})\s+(?:mail|e-?posta|belge|dosya)", re.IGNORECASE)
 
+# "Son e-postalarımda önemli bir şey var mı?" gibi sorularda bunlar bir KONU değil dolgudur.
+# Kök eşleşmesi ek alan biçimleri yakalar ("postalarımda", "maillerimde"); riskli kısa kelimeler
+# ("yeni" -> "yenileme" gibi gerçek konuları ezmesin diye) yalnızca tam eşleşir.
+_GENERIC_TOKEN_PREFIXES = ("posta", "eposta", "mail", "belge", "dosya", "önemli", "özet", "kontrol")
+_GENERIC_TOKENS = frozenset({"şey", "şeyler", "yeni", "yeniler", "güncel", "bak", "bakar", "göz"})
+
+
+def _drop_generic_tokens(tokens: list[str]) -> list[str]:
+    """Konu taşımayan dolgu belirteçlerini ayıklar; geriye gerçek konu kelimeleri kalır."""
+    return [
+        t for t in tokens if t not in _GENERIC_TOKENS and not t.startswith(_GENERIC_TOKEN_PREFIXES)
+    ]
+
 
 @dataclass(slots=True)
 class RetrievalResult:
@@ -280,8 +293,8 @@ class SmartRetriever:
 
         # 1) "Son gelen 5 mailim nedir?" gibi konudan bagimsiz dogrudan tarih sirali sorgular
         # "son 12 mail" icindeki sayi bir konu degil adet belirtir: konu cikarimindan once at.
-        meaningful_topic_tokens = tokenize(
-            _COUNT_RE.sub(" ", topic_query), drop_stopwords=True, fallback_if_empty=False
+        meaningful_topic_tokens = _drop_generic_tokens(
+            tokenize(_COUNT_RE.sub(" ", topic_query), drop_stopwords=True, fallback_if_empty=False)
         )
         bm25_bundle = self._get_bm25(inferred_sources, norm_category)
 
