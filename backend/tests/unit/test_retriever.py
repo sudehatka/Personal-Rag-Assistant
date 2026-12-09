@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import pytest
@@ -408,6 +409,65 @@ def test_regular_query_does_not_use_recency_sort(cfg: Settings) -> None:
     result = _retriever(store, cfg).retrieve("kargo bildirimi nerede")
 
     assert result.used_recency_sort is False
+
+
+# ---------------------------------------------------------------------------
+# retrieve: tarih ifadeleri ("geçen hafta", "mart ayında")
+# ---------------------------------------------------------------------------
+
+TODAY = date(2026, 12, 9)  # geçen hafta: 30 Kasım - 6 Aralık
+
+
+def test_date_only_query_lists_documents_from_that_period_newest_first(cfg: Settings) -> None:
+    docs = [
+        _doc("A", "x", date="2026-12-01T08:00:00Z"),
+        _doc("B", "x", date="2026-12-03T08:00:00Z"),
+        _doc("Bu hafta", "x", date="2026-12-08T08:00:00Z"),
+        _doc("Eski", "x", date="2026-03-01T08:00:00Z"),
+        _doc("Tarihsiz", "x", date=""),
+    ]
+    store = _Store(docs)
+
+    result = _retriever(store, cfg).retrieve("geçen hafta gelen mailler", today=TODAY)
+
+    assert [d.metadata["filename"] for d in result.documents] == ["B", "A"]
+    assert result.filters_applied["date_range"] == "2026-11-30..2026-12-06"
+    assert result.used_recency_sort is True
+    assert store.search_calls == []
+
+
+def test_date_phrase_is_removed_from_the_search_text_and_filters_results(cfg: Settings) -> None:
+    mart = _doc("Kargo mart", "kargo bildirimi", date="2026-03-10T08:00:00Z")
+    aralik = _doc("Kargo aralık", "kargo bildirimi", date="2026-12-05T08:00:00Z")
+    store = _Store([mart, aralik], dense={None: [(aralik, 0.3), (mart, 0.4)]})
+
+    result = _retriever(store, cfg).retrieve("mart ayındaki kargo", today=TODAY)
+
+    assert result.documents == [mart]
+    call = store.search_calls[0]
+    assert call["query"] == "kargo"  # "mart ayındaki" aramayı kirletmiyor
+    assert call["max_distance"] == 1.0  # tarih sorusu belge sorusu gibi geniş eşik kullanır
+    assert call["k"] == 40  # süzgeç sonradan uygulandığı için aday sayısı 4 katına çıkar
+
+
+def test_returns_nothing_when_no_document_falls_in_the_period(cfg: Settings) -> None:
+    aralik = _doc("Kargo", "kargo bildirimi", date="2026-12-05T08:00:00Z")
+    store = _Store([aralik], dense={None: [(aralik, 0.3)]})
+
+    result = _retriever(store, cfg).retrieve("mart ayındaki kargo", today=TODAY)
+
+    assert result.documents == []
+    assert result.filters_applied["date_range"] == "2026-03-01..2026-03-31"
+
+
+def test_query_without_date_phrase_has_no_date_filter(cfg: Settings) -> None:
+    doc = _doc("Kargo", "kargo bildirimi", date="2020-01-01T08:00:00Z")
+    store = _Store([doc], dense={None: [(doc, 0.3)]})
+
+    result = _retriever(store, cfg).retrieve("kargo bildirimi nerede", today=TODAY)
+
+    assert "date_range" not in result.filters_applied
+    assert result.documents == [doc]
 
 
 # ---------------------------------------------------------------------------
