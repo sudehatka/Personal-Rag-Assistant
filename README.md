@@ -23,10 +23,13 @@ bulamadığı konuda tahmin yürütmez.
 - **Otomatik senkron:** Bağlı hesaplar varsayılan olarak her 30 dakikada bir arka planda taranır, yalnızca yeni
   e-posta ve belgeler indekslenir. Elle senkron düğmesi de çalışmaya devam eder.
   `AUTO_SYNC_ENABLED` ve `AUTO_SYNC_INTERVAL_MINUTES` ile `.env` üzerinden değiştirilebilir.
-- **Gmail ekleri:** E-postalara eklenen PDF, DOCX, PPTX, XLSX, TXT, MD ve CSV dosyaları bellekte okunup e-postayla
-  birlikte indekslenir (maskeleme ekler için de geçerlidir). Mesaj başına en fazla 5 ek ve dosya başına
-  `GMAIL_ATTACHMENT_MAX_MB` (10 MB) okunur; `GMAIL_INDEX_ATTACHMENTS=false` ile kapatılabilir.
-  Eklerin okunması yalnızca **bundan sonra indekslenen** e-postalar için geçerlidir.
+- **Gmail ve Outlook ekleri:** E-postalara eklenen PDF, DOCX, PPTX, XLSX, TXT, MD ve CSV dosyaları bellekte okunup
+  e-postayla birlikte indekslenir (maskeleme ekler için de geçerlidir). Mesaj başına en fazla 5 ek ve dosya başına
+  10 MB okunur (`GMAIL_ATTACHMENT_MAX_MB`, `OUTLOOK_ATTACHMENT_MAX_MB`); `GMAIL_INDEX_ATTACHMENTS=false` /
+  `OUTLOOK_INDEX_ATTACHMENTS=false` ile kapatılabilir. Eklerin okunması yalnızca **bundan sonra indekslenen**
+  e-postalar için geçerlidir.
+- **Outlook'ta gereksiz posta dışlanır:** Gereksiz (Junk) ve Silinmiş Öğeler klasörleri indekslenmez (Gmail'de spam ve
+  çöpün dışlanması gibi). `OUTLOOK_EXCLUDE_JUNK_AND_DELETED=false` ile kapatılabilir.
 - **Tarih anlayışı:** "geçen hafta gelen mailler", "mart ayındaki faturalar", "son 7 gün", "bugün", "2025 yılında"
   gibi ifadeler belgelerin tarihine göre filtrelenir.
 - **Kaynak anlayışı:** "Gmail'deki", "Outlook'taki", "Drive'daki" gibi ifadeler aramayı ilgili kaynağa daraltır;
