@@ -21,6 +21,7 @@ from rag_assistant.core.metrics import (
     render_prometheus_metrics,
 )
 from rag_assistant.core.settings import Settings, settings
+from rag_assistant.services.auto_sync import AutoSyncScheduler
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,11 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         app_settings.ensure_directories()
         desktop_service = get_desktop_watcher_service() if enable_background_tasks else None
+        auto_sync = (
+            AutoSyncScheduler(app_settings)
+            if enable_background_tasks and app_settings.AUTO_SYNC_ENABLED
+            else None
+        )
         if enable_background_tasks:
             threading.Thread(
                 target=_prewarm_ollama_models,
@@ -78,6 +84,8 @@ def create_app(
             ).start()
             if desktop_service:
                 desktop_service.start_watcher()
+            if auto_sync:
+                auto_sync.start()
         logger.info(
             "%s v%s baslatildi (Ollama: %s | LLM: %s | Embedding: %s)",
             app_settings.APP_NAME,
@@ -89,6 +97,8 @@ def create_app(
         try:
             yield
         finally:
+            if auto_sync:
+                auto_sync.stop()
             if desktop_service:
                 desktop_service.stop_watcher()
 

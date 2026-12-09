@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     LLM_NUM_CTX: int = int(_LLM_YAML.get("num_ctx", 2048))
     LLM_KEEP_ALIVE: str = str(_LLM_YAML.get("keep_alive", "30m"))
     EMBEDDING_KEEP_ALIVE_SECONDS: int = int(_LLM_YAML.get("embedding_keep_alive_seconds", 1800))
+    # Bagli hesaplar icin periyodik arka plan senkronu (yalnizca yeni ogeler indekslenir)
+    AUTO_SYNC_ENABLED: bool = True
+    AUTO_SYNC_INTERVAL_MINUTES: int = 30
+    AUTO_SYNC_INITIAL_DELAY_SECONDS: int = 60
+
     PREWARM_ON_STARTUP: bool = bool(_LLM_YAML.get("prewarm_on_startup", True))
 
     # Dizin yollari
@@ -124,6 +129,9 @@ class Settings(BaseSettings):
     GOOGLE_GMAIL_SCOPE: str = "https://www.googleapis.com/auth/gmail.readonly"
     GOOGLE_DRIVE_SCOPE: str = "https://www.googleapis.com/auth/drive.readonly"
     GMAIL_DEFAULT_CATEGORY: str = "kişisel"
+    # E-posta eklerini (PDF, DOCX, PPTX, XLSX, TXT, MD, CSV) RAM'de okuyup e-postayla birlikte indeksle
+    GMAIL_INDEX_ATTACHMENTS: bool = True
+    GMAIL_ATTACHMENT_MAX_MB: int = 10
     GOOGLE_DRIVE_DEFAULT_CATEGORY: str = "iş"
     GOOGLE_DRIVE_MAX_FILE_MB: int = int(_RAG_YAML.get("google_drive_max_file_mb", 20))
 
