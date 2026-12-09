@@ -162,7 +162,8 @@ class RAGEngine:
                     content=(
                         f"CONTEXT (SAĞLANAN KAYNAKLAR):{recency_note}\n{context_text}\n\n"
                         f"KULLANICI SORUSU:\n{query}\n\n"
-                        "SADECE SAĞLANAN CONTEXT'E DAYAN. Kaynak ID'lerini ([1], [2], ...) değiştirme ve her kullanılan kaynak için e-posta/belge konusu ile tarihini belirt."
+                        "SADECE SAĞLANAN CONTEXT'E DAYAN. Kaynak ID'lerini ([1], [2], ...) değiştirme. "
+                        "Cevabın yalnızca soruya verilen yanıt olsun; kaynak listesi veya talimat yazma."
                     )
                 )
             )

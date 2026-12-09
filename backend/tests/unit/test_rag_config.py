@@ -47,3 +47,12 @@ def test_chat_history_store_crud(temp_settings: Settings) -> None:
     assert renamed is not None and renamed["title"] == "Sınav Hazırlığı"
     assert store.delete_session("s1") is True
     assert store.list_sessions() == []
+
+
+def test_docs_prompt_has_no_echo_prone_format_list() -> None:
+    """Küçük modeller 'CEVAP FORMATI' madde listesini cevabın başına tekrar yazıyordu."""
+    prompt = load_yaml_config("prompts.yaml")["with_docs_system"]
+
+    assert "CEVAP FORMATI" not in prompt
+    assert "Kullanılan kaynakların listesi" not in prompt
+    assert "ASLA tekrar etme" in prompt
