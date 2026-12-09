@@ -495,3 +495,44 @@ def test_bm25_index_is_cached_per_corpus_version(cfg: Settings) -> None:
     store.corpus_version = 2  # yeni belge eklendi
     retriever.retrieve("kuantum çekim teorisi")
     assert store.corpus_loads == 2
+
+
+# ---------------------------------------------------------------------------
+# "Son e-postalarımda önemli bir şey var mı?": dolgu kelimeler konu sayılmamalı
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Son e-postalarımda önemli bir şey var mı?",
+        "son maillerimde önemli bir şey var mı",
+        "Son e-postalarıma bak, yeni bir şey var mı?",
+    ],
+)
+def test_filler_words_do_not_block_the_newest_first_path(cfg: Settings, query: str) -> None:
+    newest = _doc("Yeni toplantı daveti", "yarın toplantı var", date="2026-12-09T08:00:00Z")
+    older = _doc("Eski bülten", "indirim fırsatı", date="2026-09-05T08:00:00Z")
+    # Anlamsal olarak 'önemli' kelimesine yakın ama ESKİ bir reklam: eskiden bu seçiliyordu.
+    lookalike = _doc("ÖNEMLİ!!! fırsat", "önemli kampanya", date="2026-11-14T08:00:00Z")
+    store = _Store(
+        [newest, older, lookalike, *_fillers()],
+        dense={None: [(lookalike, 0.2)], "gmail": [(lookalike, 0.2)]},
+    )
+
+    result = _retriever(store, cfg).retrieve(query, today=date(2026, 12, 9))
+
+    assert result.used_recency_sort is True
+    assert result.documents[0].metadata["filename"] == "Yeni toplantı daveti"
+    assert store.search_calls == []  # konu yok: vektör aramasına hiç gerek kalmadı
+
+
+def test_real_topic_is_still_searched_with_recency(cfg: Settings) -> None:
+    """'son kargo maili' içindeki 'kargo' gerçek bir konudur: konudan bağımsız yola düşmemeli."""
+    kargo = _doc("Kargo bildirimi", "kargonuz yola çıktı", date="2026-12-01T08:00:00Z")
+    store = _Store([kargo, *_fillers()], dense={"gmail": [(kargo, 0.2)]})
+
+    result = _retriever(store, cfg).retrieve("son kargo mailim ne", today=date(2026, 12, 9))
+
+    assert store.search_calls, "gerçek konu varken vektör araması yapılmalı"
+    assert result.documents[0].metadata["filename"] == "Kargo bildirimi"
