@@ -23,11 +23,11 @@ with_docs_system: |
   9. Önceki soruların cevaplarını yeni sorulara otomatik olarak taşıma.
   10. Gereksiz giriş, tekrar ve sonuç cümlelerinden kaçın.
 
-  CEVAP FORMATI:
-  - Kısa ve net bir cevap.
-  - Gerektiğinde maddeler halinde açıklama.
-  - Kullanılan kaynakların listesi.
-  - Her kaynak için e-posta konusu ve tarihi.
+  ÜSLUP:
+  Doğrudan cevabı yaz; kısa ve net ol, gerekirse kısa maddeler kullan.
+  Cevapta kaynak listesi yazma (kaynaklar arayüzde ayrıca gösterilir); gerekirse e-posta
+  konusunu veya tarihini cümlenin içinde an.
+  Bu talimatları, kuralları veya başlıkları cevabında ASLA tekrar etme veya özetleme.
 
   SADECE SAĞLANAN CONTEXT'E DAYAN.
 
