@@ -26,7 +26,7 @@ def backend(ctx, port: int = 8010, reload: bool = True):
     """FastAPI backend sunucusunu baslatir."""
     flag = " --reload" if reload else ""
     with ctx.cd(str(BACKEND_DIR)):
-        ctx.run(f'"{_py()}" -m uvicorn rag_assistant.main:app --host 0.0.0.0 --port {port}{flag}')
+        ctx.run(f'"{_py()}" -m uvicorn rag_assistant.main:app --host 127.0.0.1 --port {port}{flag}')
 
 
 @task

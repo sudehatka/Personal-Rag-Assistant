@@ -171,23 +171,47 @@ class RAGEngine:
 
         return messages, retrieval, None
 
+    # ------------------------------------------------------------------
+    # answer / stream_answer / astream_answer'in paylastigi yardimcilar
+    # ------------------------------------------------------------------
+
+    def _resolve_llm(self, request: ChatRequest) -> tuple[str, Any]:
+        """Istekteki model adini (bos ise varsayilani) cozer ve ilgili LLM'i doner."""
+        model_name = (request.model or "").strip() or self._settings.LLM_MODEL
+        return model_name, self._get_or_create_llm(model_name)
+
+    @staticmethod
+    def _meta_event(retrieval: RetrievalResult) -> dict[str, Any]:
+        """Akisin ilk olayi: kaynaklar, parca sayisi ve uygulanan filtreler."""
+        return {
+            "type": "meta",
+            "sources": [s.model_dump() for s in retrieval.sources],
+            "retrieved_chunks": len(retrieval.documents),
+            "filters_applied": retrieval.filters_applied,
+            "planner_updated": False,
+            "kind": "rag",
+        }
+
+    @staticmethod
+    def _direct_reply_events(direct_reply: str) -> list[dict[str, Any]]:
+        """LLM'siz (ret / tam dokum) yanit icin token + done olaylari."""
+        return [{"type": "token", "content": direct_reply}, {"type": "done"}]
+
+    @staticmethod
+    def _observe_ttft(model_name: str, started_at: float) -> None:
+        LLM_TTFT_SECONDS.labels(model=model_name).observe(time.perf_counter() - started_at)
+
     def answer(self, request: ChatRequest) -> ChatResponse:
         """Tam yaniti senkron olarak uretir (/api/chat)."""
         t0 = time.perf_counter()
         messages, retrieval, direct_reply = self.prepare_turn(request)
         if direct_reply is not None:
-            return ChatResponse(
-                answer=direct_reply,
-                sources=retrieval.sources,
-                retrieved_chunks=len(retrieval.documents),
-                filters_applied=retrieval.filters_applied,
-            )
-
-        model_name = (request.model or "").strip() or self._settings.LLM_MODEL
-        llm = self._get_or_create_llm(model_name)
-        ai_msg = llm.invoke(messages)
-        LLM_TTFT_SECONDS.labels(model=model_name).observe(time.perf_counter() - t0)
-        answer_text = str(ai_msg.content or "").strip()
+            answer_text = direct_reply
+        else:
+            model_name, llm = self._resolve_llm(request)
+            ai_msg = llm.invoke(messages)
+            self._observe_ttft(model_name, t0)
+            answer_text = str(ai_msg.content or "").strip()
 
         return ChatResponse(
             answer=answer_text,
@@ -199,21 +223,12 @@ class RAGEngine:
     def stream_answer(self, request: ChatRequest) -> Iterator[dict[str, Any]]:
         """Senkron akisli yanit uretir."""
         messages, retrieval, direct_reply = self.prepare_turn(request)
-        yield {
-            "type": "meta",
-            "sources": [s.model_dump() for s in retrieval.sources],
-            "retrieved_chunks": len(retrieval.documents),
-            "filters_applied": retrieval.filters_applied,
-            "planner_updated": False,
-            "kind": "rag",
-        }
+        yield self._meta_event(retrieval)
         if direct_reply is not None:
-            yield {"type": "token", "content": direct_reply}
-            yield {"type": "done"}
+            yield from self._direct_reply_events(direct_reply)
             return
 
-        model_name = (request.model or "").strip() or self._settings.LLM_MODEL
-        llm = self._get_or_create_llm(model_name)
+        model_name, llm = self._resolve_llm(request)
         t0 = time.perf_counter()
         first_seen = False
         for chunk in llm.stream(messages):
@@ -221,28 +236,20 @@ class RAGEngine:
             if piece:
                 if not first_seen:
                     first_seen = True
-                    LLM_TTFT_SECONDS.labels(model=model_name).observe(time.perf_counter() - t0)
+                    self._observe_ttft(model_name, t0)
                 yield {"type": "token", "content": piece}
         yield {"type": "done"}
 
     async def astream_answer(self, request: ChatRequest) -> AsyncIterator[dict[str, Any]]:
         """Asenkron, sifir tamponlu (zero-buffering) token akisi uretir."""
         messages, retrieval, direct_reply = await run_in_threadpool(self.prepare_turn, request)
-        yield {
-            "type": "meta",
-            "sources": [s.model_dump() for s in retrieval.sources],
-            "retrieved_chunks": len(retrieval.documents),
-            "filters_applied": retrieval.filters_applied,
-            "planner_updated": False,
-            "kind": "rag",
-        }
+        yield self._meta_event(retrieval)
         if direct_reply is not None:
-            yield {"type": "token", "content": direct_reply}
-            yield {"type": "done"}
+            for event in self._direct_reply_events(direct_reply):
+                yield event
             return
 
-        model_name = (request.model or "").strip() or self._settings.LLM_MODEL
-        llm = self._get_or_create_llm(model_name)
+        model_name, llm = self._resolve_llm(request)
         t0 = time.perf_counter()
         first_seen = False
         async for chunk in llm.astream(messages):
@@ -250,7 +257,7 @@ class RAGEngine:
             if piece:
                 if not first_seen:
                     first_seen = True
-                    LLM_TTFT_SECONDS.labels(model=model_name).observe(time.perf_counter() - t0)
+                    self._observe_ttft(model_name, t0)
                 yield {"type": "token", "content": piece}
         yield {"type": "done"}
 
