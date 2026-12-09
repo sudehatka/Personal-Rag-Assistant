@@ -13,7 +13,7 @@ def test_yaml_configs_are_loaded() -> None:
     prompts_cfg = load_yaml_config("prompts.yaml")
 
     assert rag_cfg["chunk_size"] == 800
-    assert llm_cfg["llm_model"] == "qwen2.5:3b"
+    assert llm_cfg["llm_model"] == "qwen2.5:7b"
     assert llm_cfg["num_ctx"] == 4096
     assert "general_system" in prompts_cfg
     assert "with_docs_system" in prompts_cfg

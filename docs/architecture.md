@@ -22,7 +22,7 @@ flowchart TD
     CFG -.-> API
 
     RAG --> CHROMA[("ChromaDB Vektör Deposu<br/>backend/chroma_db")]
-    RAG --> OLLAMA["Yerel Ollama Sunucusu (:11434)<br/>qwen2.5:3b + bge-m3"]
+    RAG --> OLLAMA["Yerel Ollama Sunucusu (:11434)<br/>qwen2.5:7b + bge-m3"]
 
     EVAL["Değerlendirme & MLflow<br/>evaluation/run_eval.py"] -.-> RAG
     EVAL -.-> PRIV
@@ -69,7 +69,7 @@ sequenceDiagram
     participant API as FastAPI (/api/chat/stream)
     participant P as Planner
     participant R as SmartRetriever + ChromaDB
-    participant O as Ollama (qwen2.5:3b)
+    participant O as Ollama (qwen2.5:7b)
 
     U->>FE: Mesaj gönderir
     FE->>API: POST /api/chat/stream
