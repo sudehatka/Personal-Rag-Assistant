@@ -36,3 +36,17 @@ sequenceDiagram
     API->>API: token.json yerel olarak saklanır
     API-->>B: Başarı penceresi (postMessage)
 ```
+
+## Senkron, Ekler ve Tarih Anlayışı
+
+- **Otomatik senkron** (`services/auto_sync.py`): `AutoSyncScheduler` uygulama yaşam döngüsüyle başlar ve her
+  `AUTO_SYNC_INTERVAL_MINUTES` (varsayılan 30) dakikada `SyncJobManager.start_job(source="all")` çağırır. Bağlı hesap
+  yoksa bir şey yapmaz; çalışan bir iş varsa yenisini başlatmaz. Tekrar önleme Gmail/Outlook/Drive kimlikleriyle
+  yapıldığı için yalnızca yeni öğeler indekslenir.
+- **Gmail ekleri** (`connectors/attachments.py`): Desteklenen ekler (PDF, DOCX, PPTX, XLSX, TXT, MD, CSV) RAM'de
+  ayrıştırılıp e-posta belgesine eklenir. Sınırlar: mesaj başına 5 ek, dosya başına `GMAIL_ATTACHMENT_MAX_MB`,
+  ek başına 20.000 karakter. Tüm ek adları e-postada listelenir; PII maskeleme ek metnine de uygulanır.
+  Önceden indekslenmiş e-postalar Gmail kimliğiyle tekilleştirildiği için yeniden okunmaz.
+- **Tarih anlayışı** (`rag/temporal.py`): "geçen hafta", "bu ay", "mart ayında", "son 7 gün", "bugün", "dün",
+  "2025 yılında" gibi ifadeler tarih aralığına çevrilir. `SmartRetriever` sonuçları `upload_date` alanına göre süzer ve
+  tarih ifadesini arama metninden çıkarır.
