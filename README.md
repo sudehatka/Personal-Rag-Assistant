@@ -14,6 +14,33 @@ Tamamen yerel bilgisayarınızda çalışan, gizlilik odaklı kişisel **RAG (Re
 - **Kişisel Planlayıcı & Hava Durumu:** Günlük/haftalık/aylık yapılacaklar listesi, sohbetten doğal dil ile görev ekleme/sorgulama ve Open-Meteo hava durumu kartı.
 - **Mühendislik Altyapısı:** YAML tabanlı konfigürasyon (`backend/configs/`), Prometheus `/metrics`, MLflow değerlendirme hattı, Pytest + Ruff + Pre-commit + GitHub Actions CI, Docker Compose ve MkDocs dokümantasyonu.
 
+## Kişisel Asistan Olarak Nasıl Çalışır?
+
+Gmail, Google Drive ve Outlook hesaplarını bağladıktan sonra asistan verilerini kendisi güncel tutar ve
+sorularını onlara dayanarak yanıtlar. Yanıtlarda kaynak (e-posta konusu, dosya adı, tarih) gösterilir; kaynakta
+bulamadığı konuda tahmin yürütmez.
+
+- **Otomatik senkron:** Bağlı hesaplar varsayılan olarak her 30 dakikada bir arka planda taranır, yalnızca yeni
+  e-posta ve belgeler indekslenir. Elle senkron düğmesi de çalışmaya devam eder.
+  `AUTO_SYNC_ENABLED` ve `AUTO_SYNC_INTERVAL_MINUTES` ile `.env` üzerinden değiştirilebilir.
+- **Gmail ekleri:** E-postalara eklenen PDF, DOCX, PPTX, XLSX, TXT, MD ve CSV dosyaları bellekte okunup e-postayla
+  birlikte indekslenir (maskeleme ekler için de geçerlidir). Mesaj başına en fazla 5 ek ve dosya başına
+  `GMAIL_ATTACHMENT_MAX_MB` (10 MB) okunur; `GMAIL_INDEX_ATTACHMENTS=false` ile kapatılabilir.
+  Eklerin okunması yalnızca **bundan sonra indekslenen** e-postalar için geçerlidir.
+- **Tarih anlayışı:** "geçen hafta gelen mailler", "mart ayındaki faturalar", "son 7 gün", "bugün", "2025 yılında"
+  gibi ifadeler belgelerin tarihine göre filtrelenir.
+- **Kaynak anlayışı:** "Gmail'deki", "Outlook'taki", "Drive'daki" gibi ifadeler aramayı ilgili kaynağa daraltır;
+  "son 12 mail" gibi sorular doğrudan en yeni e-postaları listeler.
+
+Örnek sorular:
+
+```text
+Geçen hafta gelen faturalar neler?
+Mart ayındaki kira sözleşmesinin ekinde bedel kaç yazıyor?
+Drive'daki sunumda yatırım bütçesi nedir?
+Son 5 mailimi özetle.
+```
+
 ## Mimari Yapı
 
 ```text
