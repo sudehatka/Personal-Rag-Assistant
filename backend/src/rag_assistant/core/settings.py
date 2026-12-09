@@ -70,7 +70,7 @@ class Settings(BaseSettings):
 
     # Yerel Ollama ayarlari (configs/llm.yaml varsayilanlari)
     OLLAMA_BASE_URL: str = str(_LLM_YAML.get("ollama_base_url", "http://localhost:11434"))
-    LLM_MODEL: str = str(_LLM_YAML.get("llm_model", "qwen2.5:3b"))
+    LLM_MODEL: str = str(_LLM_YAML.get("llm_model", "qwen2.5:7b"))
     EMBEDDING_MODEL: str = str(_LLM_YAML.get("embedding_model", "bge-m3"))
     LLM_TEMPERATURE: float = float(_LLM_YAML.get("temperature", 0.3))
     LLM_NUM_CTX: int = int(_LLM_YAML.get("num_ctx", 2048))

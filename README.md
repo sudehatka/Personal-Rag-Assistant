@@ -4,7 +4,7 @@ Tamamen yerel bilgisayarınızda çalışan, gizlilik odaklı kişisel **RAG (Re
 
 ## Özellikler
 
-- **%100 Yerel Yapay Zeka:** [Ollama](https://ollama.com/) (`qwen2.5:3b` + `bge-m3`) ve yerel `ChromaDB` vektör veritabanı ile dış bulut LLM servislerine veri göndermeden çalışır.
+- **%100 Yerel Yapay Zeka:** [Ollama](https://ollama.com/) (`qwen2.5:7b` + `bge-m3`) ve yerel `ChromaDB` vektör veritabanı ile dış bulut LLM servislerine veri göndermeden çalışır.
 - **Doğal Sohbet + Akışlı Yanıt (SSE Streaming):** Günlük sohbetlerde vektör aramasını atlayarak anlık, belge sorularında kaynakçalı ve kelime kelime akan yanıt üretir.
 - **Çoklu Veri Bağlayıcıları & Gizlilik Kalkanı:**
   - **Masaüstü Canlı İzleyici:** Masaüstüne eklenen `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.csv`, `.txt`, `.md` belgelerini otomatik algılar ve kopya oluşturmadan indeksler.
@@ -84,9 +84,11 @@ personal-rag-assistant/
 - Node.js 20+
 - [Ollama](https://ollama.com/) kurulu ve şu modeller indirilmiş olmalı:
   ```bash
-  ollama pull qwen2.5:3b
+  ollama pull qwen2.5:7b
   ollama pull bge-m3
   ```
+  > **Not:** Varsayılan sohbet modeli `qwen2.5:7b` (e-posta sorularında `qwen2.5:3b`'den belirgin daha isabetli).
+  > Ekran kartın zayıfsa veya hız önemliyse `backend/configs/llm.yaml` içinde `llm_model: qwen2.5:3b` yapabilirsin.
 
 ### 2. Backend (FastAPI · Port `8010`)
 
