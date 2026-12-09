@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
+from datetime import date
 
 from langchain_core.documents import Document
 
@@ -18,6 +19,7 @@ from rag_assistant.rag.hybrid import (
     tr_lower,
 )
 from rag_assistant.rag.prompts import PromptRegistry, get_prompt_registry
+from rag_assistant.rag.temporal import parse_date_range
 from rag_assistant.rag.vector_store import VectorStoreManager, get_vector_store_manager
 from rag_assistant.schemas import ChatHistoryItem, SourceMetadata
 
@@ -211,8 +213,13 @@ class SmartRetriever:
         source_type: str | None = None,
         category: str | None = None,
         history: list[ChatHistoryItem] | None = None,
+        today: date | None = None,
     ) -> RetrievalResult:
-        """Hibrit BM25 + Vektor RRF, tarih sirali son mail ve tam belge dokumu destegiyle getirir."""
+        """Hibrit BM25 + Vektor RRF, tarih sirali son mail ve tam belge dokumu destegiyle getirir.
+
+        'geçen hafta', 'mart ayında', 'son 7 gün' gibi tarih ifadeleri `upload_date` alanina
+        gore sonuclari suzer (`today` verilmezse bugunun tarihi kullanilir).
+        """
         cleaned_query = query.strip()
         norm_source = source_type.strip() if source_type else None
         norm_category = category.strip() if category else None
@@ -235,7 +242,16 @@ class SmartRetriever:
 
         wants_full_dump = bool(_DUMP_HINT_RE.search(cleaned_query))
         wants_recency = bool(_RECENCY_HINT_RE.search(cleaned_query))
-        effective_query = self.rewrite_followup_query(cleaned_query, history)
+
+        # Tarih ifadesi arama metnini kirletmesin ("gecen", "hafta" konu sanilmasin): ayri tut.
+        date_range = parse_date_range(cleaned_query, today or date.today())
+        topic_query = date_range.strip_from(cleaned_query) if date_range else cleaned_query
+        if date_range:
+            filters_applied["date_range"] = (
+                f"{date_range.start.isoformat()}..{date_range.end.isoformat()}"
+            )
+
+        effective_query = self.rewrite_followup_query(topic_query or cleaned_query, history)
         inferred_sources = self.infer_source_types(effective_query, norm_source)
 
         if inferred_sources and not norm_source:
@@ -244,7 +260,11 @@ class SmartRetriever:
         count_match = _COUNT_RE.search(cleaned_query)
         requested_count = min(int(count_match.group(1)), 12) if count_match else None
 
-        explicit_doc_hint = self._prompts.has_doc_hint(effective_query) or bool(inferred_sources)
+        explicit_doc_hint = (
+            self._prompts.has_doc_hint(effective_query)
+            or bool(inferred_sources)
+            or date_range is not None
+        )
         max_dist = (
             self._settings.BROAD_MAX_DISTANCE
             if (has_explicit_filter or explicit_doc_hint or wants_recency)
@@ -259,8 +279,9 @@ class SmartRetriever:
         t0 = time.perf_counter()
 
         # 1) "Son gelen 5 mailim nedir?" gibi konudan bagimsiz dogrudan tarih sirali sorgular
+        # "son 12 mail" icindeki sayi bir konu degil adet belirtir: konu cikarimindan once at.
         meaningful_topic_tokens = tokenize(
-            cleaned_query, drop_stopwords=True, fallback_if_empty=False
+            _COUNT_RE.sub(" ", topic_query), drop_stopwords=True, fallback_if_empty=False
         )
         bm25_bundle = self._get_bm25(inferred_sources, norm_category)
 
@@ -270,8 +291,15 @@ class SmartRetriever:
             filters_applied.pop("inferred_source", None)
             bm25_bundle = self._get_bm25(None, norm_category)
 
-        if wants_recency and not meaningful_topic_tokens and bm25_bundle is not None:
-            latest_docs = dedupe_by_source_latest(bm25_bundle[0], limit=top_k)
+        if (
+            (wants_recency or date_range is not None)
+            and not meaningful_topic_tokens
+            and bm25_bundle is not None
+        ):
+            pool = bm25_bundle[0]
+            if date_range is not None:
+                pool = [d for d in pool if date_range.contains(d.metadata.get("upload_date"))]
+            latest_docs = dedupe_by_source_latest(pool, limit=top_k)
             RAG_RETRIEVAL_DURATION_SECONDS.observe(time.perf_counter() - t0)
             return RetrievalResult(
                 documents=latest_docs,
@@ -285,7 +313,8 @@ class SmartRetriever:
 
         # 2) Yogun Vektor Aramasi (bge-m3 via ChromaDB)
         dense_docs: list[Document] = []
-        fetch_k = max(top_k * 2, 8)
+        # Tarih suzgeci sonradan uygulandigi icin daha fazla aday cek (araliktakiler elenmesin).
+        fetch_k = max(top_k * 2, 8) * (4 if date_range is not None else 1)
         if inferred_sources and len(inferred_sources) > 1:
             # Gmail + Outlook birlikte istendiyse her iki kaynaktan ayri cekip birlestir
             per_src: list[tuple[Document, float]] = []
@@ -319,6 +348,12 @@ class SmartRetriever:
             bm25_hits = bm25_index.search(effective_query, k=fetch_k)
             # Anlamli anahtar kelime eslesmelerini al (en az 1.2 BM25 skoru veya tek kelime eslesmesi)
             bm25_docs = [doc for doc, score in bm25_hits if score >= 0.8]
+
+        if date_range is not None:
+            dense_docs = [
+                d for d in dense_docs if date_range.contains(d.metadata.get("upload_date"))
+            ]
+            bm25_docs = [d for d in bm25_docs if date_range.contains(d.metadata.get("upload_date"))]
 
         # 4) RRF (Reciprocal Rank Fusion) ile hibrit birlestirme
         if dense_docs and bm25_docs:

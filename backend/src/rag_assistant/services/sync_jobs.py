@@ -20,6 +20,8 @@ from rag_assistant.schemas import SyncJobSource, SyncJobStartRequest, SyncJobSta
 
 logger = logging.getLogger(__name__)
 
+MAX_KEPT_FINISHED_JOBS = 50
+
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
@@ -134,6 +136,7 @@ class SyncJobManager:
                 "finished_at": None,
                 "error": None,
             }
+            self._prune_finished_jobs_unlocked()
 
             thread = threading.Thread(
                 target=self._run_job_safe,
@@ -143,6 +146,20 @@ class SyncJobManager:
             )
             thread.start()
             return SyncJobState(**self._jobs[job_id])
+
+    def has_connected_sources(self) -> bool:
+        """En az bir bagli Gmail / Outlook / Google Drive hesabi var mi (otomatik senkron icin)."""
+        return bool(self._resolve_sources_for_all())
+
+    def _prune_finished_jobs_unlocked(self) -> None:
+        """Otomatik senkron her aralikta is actigi icin bitmis is kayitlari sinirsiz birikmesin."""
+        finished = sorted(
+            (j for j in self._jobs.values() if j["status"] not in ("queued", "running")),
+            key=lambda item: item["started_at"],
+        )
+        for old in finished[: max(0, len(finished) - MAX_KEPT_FINISHED_JOBS)]:
+            self._jobs.pop(old["job_id"], None)
+            self._cancel_flags.pop(old["job_id"], None)
 
     def _resolve_sources_for_all(self) -> list[SyncJobSource]:
         sources: list[SyncJobSource] = []

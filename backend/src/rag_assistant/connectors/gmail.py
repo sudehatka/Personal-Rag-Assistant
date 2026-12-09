@@ -19,11 +19,13 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from googleapiclient.discovery import build
 from langchain_core.documents import Document
 
+from rag_assistant.connectors.attachments import extract_attachment_text, is_supported_attachment
 from rag_assistant.connectors.base import BaseConnector, ParsedContent, RawRecord
 from rag_assistant.connectors.google_auth import GoogleAuthManager, get_google_auth_manager
 from rag_assistant.connectors.outlook import html_to_clean_text
@@ -31,6 +33,8 @@ from rag_assistant.core.privacy import is_security_or_otp_email, redact_sensitiv
 from rag_assistant.core.settings import Settings, settings
 
 logger = logging.getLogger(__name__)
+
+MAX_ATTACHMENTS_PER_MESSAGE = 5
 
 
 @dataclass(slots=True)
@@ -98,6 +102,15 @@ def _extract_mime_bodies(payload: dict[str, Any]) -> tuple[list[str], list[str]]
             html_parts.extend(sub_html)
 
     return plain_parts, html_parts
+
+
+def _iter_attachment_parts(payload: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """İç içe MIME ağacındaki dosya adı olan (ek) parçaları özyinelemeli döner."""
+    if str(payload.get("filename") or "").strip():
+        yield payload
+    for sub_part in payload.get("parts") or []:
+        if isinstance(sub_part, dict):
+            yield from _iter_attachment_parts(sub_part)
 
 
 def _internal_date_to_iso(internal_date_ms: str | int | None) -> str:
@@ -209,6 +222,62 @@ class GmailConnector(BaseConnector):
                 raise
         return None
 
+    def _attach_attachment_texts(self, service: Any, msg: dict[str, Any]) -> None:
+        """Desteklenen ekleri RAM'e indirip metnini `msg`e ekler (`_attachments`, `_attachment_names`).
+
+        Tek bir ekin hatası e-postanın kendisini ve diğer ekleri etkilemez.
+        """
+        payload = msg.get("payload")
+        if not isinstance(payload, dict):
+            return
+
+        names: list[str] = []
+        texts: list[dict[str, str]] = []
+        max_bytes = self._settings.GMAIL_ATTACHMENT_MAX_MB * 1024 * 1024
+
+        for part in _iter_attachment_parts(payload):
+            filename = str(part.get("filename") or "").strip()
+            names.append(filename)
+            if (
+                not self._settings.GMAIL_INDEX_ATTACHMENTS
+                or not is_supported_attachment(filename)
+                or len(texts) >= MAX_ATTACHMENTS_PER_MESSAGE
+            ):
+                continue
+
+            body = part.get("body") if isinstance(part.get("body"), dict) else {}
+            try:
+                if int(body.get("size") or 0) > max_bytes:
+                    logger.info("Büyük e-posta eki atlandı (%s).", Path(filename).suffix)
+                    continue
+                data = body.get("data")
+                if not data and body.get("attachmentId"):
+                    data = (
+                        service.users()
+                        .messages()
+                        .attachments()
+                        .get(userId="me", messageId=msg.get("id"), id=body["attachmentId"])
+                        .execute()
+                        .get("data")
+                    )
+                if not data:
+                    continue
+                raw_bytes = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+            except Exception:
+                logger.warning("E-posta eki indirilemedi (atlandı).", exc_info=True)
+                continue
+
+            if len(raw_bytes) > max_bytes:
+                continue
+            text = extract_attachment_text(filename, raw_bytes)
+            if text:
+                texts.append({"filename": filename, "text": text})
+
+        if names:
+            msg["_attachment_names"] = names
+        if texts:
+            msg["_attachments"] = texts
+
     def _list_message_refs(
         self,
         service: Any,
@@ -315,6 +384,7 @@ class GmailConnector(BaseConnector):
                 msg = self._get_message_with_retry(service, msg_id)
                 fetched_calls += 1
                 if msg is not None:
+                    self._attach_attachment_texts(service, msg)
                     raw_batch.append(msg)
 
             if not raw_batch:
@@ -371,6 +441,7 @@ class GmailConnector(BaseConnector):
             msg = self._get_message_with_retry(service, msg_id)
             fetched_calls += 1
             if msg is not None:
+                self._attach_attachment_texts(service, msg)
                 detailed.append(msg)
 
         return detailed
@@ -443,6 +514,12 @@ class GmailConnector(BaseConnector):
             else:
                 body_text = snippet.strip()
 
+            attachment_texts = [
+                (str(a.get("filename") or "ek"), str(a.get("text") or ""))
+                for a in msg.get("_attachments") or []
+            ]
+            attachment_names = [str(n) for n in msg.get("_attachment_names") or []]
+
             redactions_for_item = 0
             display_subject = subject
             if redact_pii:
@@ -451,6 +528,12 @@ class GmailConnector(BaseConnector):
                 display_subject = subj_res.text
                 body_text = body_res.text
                 redactions_for_item = subj_res.total_redactions + body_res.total_redactions
+                masked_attachments: list[tuple[str, str]] = []
+                for att_name, att_text in attachment_texts:
+                    att_res = redact_sensitive_text(att_text)
+                    masked_attachments.append((att_name, att_res.text))
+                    redactions_for_item += att_res.total_redactions
+                attachment_texts = masked_attachments
                 if redactions_for_item > 0:
                     redacted_items += 1
 
@@ -466,6 +549,10 @@ class GmailConnector(BaseConnector):
                 lines.append(f"Tarih: {date_header}")
             if body_text:
                 lines.append(f"\nİçerik:\n{body_text}")
+            if attachment_names:
+                lines.append(f"\nEkler: {', '.join(attachment_names)}")
+            for att_name, att_text in attachment_texts:
+                lines.append(f"\n[Ek içeriği: {att_name}]\n{att_text}")
 
             msg_id = str(msg.get("id") or "")
             safe_filename = _build_gmail_filename(display_subject, msg_id)
@@ -474,6 +561,7 @@ class GmailConnector(BaseConnector):
             if sender:
                 extra["sender"] = sender
             extra["redaction_count"] = redactions_for_item
+            extra["attachment_count"] = len(attachment_names)
 
             parsed_items.append(
                 ParsedContent(
