@@ -25,7 +25,11 @@ from typing import Any
 from googleapiclient.discovery import build
 from langchain_core.documents import Document
 
-from rag_assistant.connectors.attachments import extract_attachment_text, is_supported_attachment
+from rag_assistant.connectors.attachments import (
+    MAX_ATTACHMENTS_PER_MESSAGE,
+    extract_attachment_text,
+    is_supported_attachment,
+)
 from rag_assistant.connectors.base import BaseConnector, ParsedContent, RawRecord
 from rag_assistant.connectors.google_auth import GoogleAuthManager, get_google_auth_manager
 from rag_assistant.connectors.outlook import html_to_clean_text
@@ -33,8 +37,6 @@ from rag_assistant.core.privacy import is_security_or_otp_email, redact_sensitiv
 from rag_assistant.core.settings import Settings, settings
 
 logger = logging.getLogger(__name__)
-
-MAX_ATTACHMENTS_PER_MESSAGE = 5
 
 
 @dataclass(slots=True)
