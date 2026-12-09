@@ -309,7 +309,7 @@ def test_gmail_and_outlook_are_searched_separately_and_merged(cfg: Settings) -> 
         ("kuantum çekim teorisi", {}, 0.5, 8),  # genel soru: sıkı eşik, k=2 -> max(4, 8)
         ("rapor kuantum", {}, 1.0, 10),  # belge ipucu: geniş eşik, k=5 -> 10
         ("kuantum", {"category": "iş"}, 1.0, 10),  # açık filtre belge ipucu gibi davranır
-        ("son 20 mail", {}, 1.0, 24),  # sayı en fazla 12'ye sınırlanır -> k=12 -> 24
+        ("kargo son 20 mail", {}, 1.0, 24),  # sayı en fazla 12'ye sınırlanır -> k=12 -> 24
     ],
 )
 def test_distance_threshold_and_k_selection(
@@ -367,11 +367,8 @@ def test_latest_mail_query_skips_vector_search_and_sorts_newest_first(cfg: Setti
     assert store.search_calls == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="'son 12 mail': iki haneli sayı konu belirteci sayılıp doğrudan tarih yolu atlanıyor",
-)
 def test_latest_n_mail_query_works_for_two_digit_counts(cfg: Settings) -> None:
+    """Regresyon: 'son 12 mail' eskiden sayıyı konu sanıp doğrudan tarih yolunu atlıyordu."""
     docs = [_doc(f"Mail {i}", "x", date=f"2026-12-{i + 1:02d}T08:00:00Z") for i in range(3)]
     store = _Store(docs)
 
@@ -379,6 +376,17 @@ def test_latest_n_mail_query_works_for_two_digit_counts(cfg: Settings) -> None:
 
     assert result.used_recency_sort is True
     assert store.search_calls == []
+    assert [d.metadata["filename"] for d in result.documents] == ["Mail 2", "Mail 1", "Mail 0"]
+
+
+def test_count_phrase_does_not_hide_a_real_topic(cfg: Settings) -> None:
+    kargo = _doc("Kargo", "kargo bildirimi", date="2026-12-05T08:00:00Z")
+    store = _Store([kargo], dense={"gmail": [(kargo, 0.4)]})
+
+    result = _retriever(store, cfg).retrieve("son 12 mail kargo")
+
+    assert store.search_calls  # konu var: doğrudan tarih yolu değil, normal arama
+    assert result.documents == [kargo]
 
 
 def test_topic_with_recency_keeps_only_topic_matches_newest_first(cfg: Settings) -> None:

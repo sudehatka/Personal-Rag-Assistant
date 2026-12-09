@@ -259,8 +259,9 @@ class SmartRetriever:
         t0 = time.perf_counter()
 
         # 1) "Son gelen 5 mailim nedir?" gibi konudan bagimsiz dogrudan tarih sirali sorgular
+        # "son 12 mail" icindeki sayi bir konu degil adet belirtir: konu cikarimindan once at.
         meaningful_topic_tokens = tokenize(
-            cleaned_query, drop_stopwords=True, fallback_if_empty=False
+            _COUNT_RE.sub(" ", cleaned_query), drop_stopwords=True, fallback_if_empty=False
         )
         bm25_bundle = self._get_bm25(inferred_sources, norm_category)
 
