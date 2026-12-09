@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import zipfile
 from pathlib import Path
 from typing import Any
 
 from rag_assistant.connectors.base import BaseConnector, ParsedContent, RawRecord
+
+logger = logging.getLogger(__name__)
 
 LINKEDIN_SUPPORTED_EXTENSIONS: tuple[str, ...] = (".zip", ".csv")
 LINKEDIN_DEFAULT_CATEGORY = "iş"
@@ -200,6 +203,9 @@ class LinkedInConnector(BaseConnector):
                 try:
                     csv_bytes = archive.read(member)
                 except Exception:
+                    logger.warning(
+                        "LinkedIn arşivinde dosya atlandı: %s", member_name, exc_info=True
+                    )
                     continue
 
                 if not csv_bytes.strip():

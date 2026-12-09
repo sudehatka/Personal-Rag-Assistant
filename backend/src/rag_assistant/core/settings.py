@@ -9,6 +9,7 @@ Oncelik sirasi (en yuksekten en dusuge):
 
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,8 @@ from typing import Any
 import yaml
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
 
 # backend/ dizini: backend/src/rag_assistant/core/settings.py -> parents[3]
 BACKEND_DIR = Path(__file__).resolve().parents[3]
@@ -31,6 +34,10 @@ def load_yaml_config(filename: str) -> dict[str, Any]:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except Exception:
+        # Bozuk YAML sessizce varsayılanlara dönerse kullanıcı ayarının neden işlemediğini anlayamaz.
+        logger.warning(
+            "Yapılandırma dosyası okunamadı, varsayılanlar kullanılıyor: %s", path, exc_info=True
+        )
         return {}
 
 

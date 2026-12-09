@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from functools import lru_cache
 from typing import Any
 
+from rag_assistant.core.safe_io import quarantine_corrupt_file
 from rag_assistant.core.settings import Settings, settings
+
+logger = logging.getLogger(__name__)
 
 MAX_STORED_SESSIONS = 60
 
@@ -25,11 +29,16 @@ class ChatHistoryStore:
             return []
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(raw, list):
-                return [item for item in raw if isinstance(item, dict) and item.get("id")]
-        except Exception:
+        except (OSError, ValueError):
+            # Boş liste dönüp sonraki yazmada dosyayı ezmek tüm geçmişi silerdi: önce yedekle.
+            logger.exception("Sohbet geçmişi okunamadı: %s", path)
+            quarantine_corrupt_file(path)
             return []
-        return []
+        if not isinstance(raw, list):
+            logger.error("Sohbet geçmişi beklenen formatta değil (liste değil): %s", path)
+            quarantine_corrupt_file(path)
+            return []
+        return [item for item in raw if isinstance(item, dict) and item.get("id")]
 
     def _write_all_unlocked(self, sessions: list[dict[str, Any]]) -> None:
         self._settings.ensure_directories()

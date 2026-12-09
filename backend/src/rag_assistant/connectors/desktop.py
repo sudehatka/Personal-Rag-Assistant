@@ -55,7 +55,9 @@ def detect_default_desktop_path() -> Path:
                 if candidate.exists() and candidate.is_dir():
                     return candidate
         except Exception:
-            pass
+            logger.warning(
+                "Windows Masaüstü klasörü algılanamadı, varsayılana düşülüyor.", exc_info=True
+            )
 
     home = Path.home()
     for candidate in (
@@ -161,7 +163,8 @@ class DesktopWatcherService:
                     if isinstance(v, list) and len(v) == 2
                 }
         except Exception:
-            pass
+            # Yalnızca önbellek: bozuksa boş başlamak güvenli (dosyalar yeniden taranır).
+            logger.warning("Görülen dosyalar önbelleği okunamadı: %s", path, exc_info=True)
         return {}
 
     def _save_seen_files(self) -> None:
@@ -174,7 +177,9 @@ class DesktopWatcherService:
             )
             tmp.replace(self._seen_files_path)
         except Exception:
-            pass
+            logger.warning(
+                "Görülen dosyalar önbelleği kaydedilemedi: %s", self._seen_files_path, exc_info=True
+            )
 
     def subscribe(self) -> queue.Queue[dict[str, Any]]:
         """Gerçek zamanlı indeksleme olayları için yeni bir dinleyici kuyruğu kaydeder."""
