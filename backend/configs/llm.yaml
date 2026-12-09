@@ -1,6 +1,6 @@
 # Yerel Ollama LLM ve Embedding model yapilandirmasi
 ollama_base_url: http://localhost:11434
-llm_model: qwen2.5:3b
+llm_model: qwen2.5:7b
 embedding_model: bge-m3
 temperature: 0.1
 num_ctx: 4096
