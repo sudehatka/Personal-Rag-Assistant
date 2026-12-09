@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     # Uygulama ayarlari
     APP_NAME: str = "Personal RAG Assistant API"
     APP_VERSION: str = "2.0.0"
-    APP_HOST: str = "0.0.0.0"
+    APP_HOST: str = "127.0.0.1"
     APP_PORT: int = 8010
     API_PREFIX: str = "/api"
     LOG_LEVEL: str = "INFO"

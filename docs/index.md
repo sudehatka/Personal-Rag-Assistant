@@ -29,7 +29,7 @@ ollama pull bge-m3
 ```bash
 # Backend (Port 8010)
 cd backend
-uvicorn rag_assistant.main:app --host 0.0.0.0 --port 8010 --reload
+uvicorn rag_assistant.main:app --host 127.0.0.1 --port 8010 --reload
 
 # Frontend (Port 3010)
 cd frontend
