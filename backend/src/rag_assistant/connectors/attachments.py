@@ -18,6 +18,7 @@ SUPPORTED_ATTACHMENT_EXTENSIONS: frozenset[str] = frozenset(
     {".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".md", ".csv"}
 )
 MAX_ATTACHMENT_TEXT_CHARS = 20_000
+MAX_ATTACHMENTS_PER_MESSAGE = 5
 
 
 def is_supported_attachment(filename: str) -> bool:

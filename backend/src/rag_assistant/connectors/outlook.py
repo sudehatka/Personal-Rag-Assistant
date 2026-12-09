@@ -7,6 +7,7 @@ HTML içeriklerini BeautifulSoup ile temizler ve standart RAG Document nesneleri
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -15,12 +16,18 @@ import time
 from collections.abc import Callable, Iterator
 from functools import lru_cache
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import msal
 from bs4 import BeautifulSoup
 from langchain_core.documents import Document
 
+from rag_assistant.connectors.attachments import (
+    MAX_ATTACHMENTS_PER_MESSAGE,
+    extract_attachment_text,
+    is_supported_attachment,
+)
 from rag_assistant.connectors.base import BaseConnector, ParsedContent, RawRecord
 from rag_assistant.core.privacy import redact_sensitive_text
 from rag_assistant.core.settings import Settings, settings
@@ -28,7 +35,28 @@ from rag_assistant.schemas import OutlookAuthStartResponse, OutlookStatusRespons
 
 logger = logging.getLogger(__name__)
 
-GRAPH_MESSAGES_URL = "https://graph.microsoft.com/v1.0/me/messages"
+GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
+GRAPH_MESSAGES_URL = f"{GRAPH_BASE_URL}/me/messages"
+_EXCLUDED_WELL_KNOWN_FOLDERS = ("junkemail", "deleteditems")
+_FILE_ATTACHMENT_TYPE = "#microsoft.graph.fileAttachment"
+
+
+def _graph_get(
+    client: httpx.Client,
+    url: str,
+    *,
+    headers: dict[str, str],
+    params: dict[str, Any] | None = None,
+) -> httpx.Response:
+    """GET isteği; 429 (hız sınırı) yanıtında Retry-After süresince bekleyip 5 kez dener."""
+    response = client.get(url, headers=headers, params=params)
+    for attempt in range(1, 5):
+        if response.status_code != 429:
+            break
+        retry_after = float(response.headers.get("Retry-After") or attempt * 2)
+        time.sleep(min(retry_after, 15.0))
+        response = client.get(url, headers=headers, params=params)
+    return response
 
 
 def html_to_clean_text(html_content: str) -> str:
@@ -398,6 +426,8 @@ class OutlookConnector(BaseConnector):
             redact_pii=redact_pii,
             known_ids=existing_message_ids or set(),
         )
+        if messages is None:  # hazir mesaj verilmisse (cevrimdisi kullanim) ag cagrisi yapma
+            self._enrich_with_attachments(records, access_token=access_token)
         return records
 
     def _iter_graph_pages(
@@ -418,7 +448,10 @@ class OutlookConnector(BaseConnector):
         }
         params: dict[str, Any] = {
             "$top": 100 if unlimited else min(max_items, 100),
-            "$select": "id,subject,from,toRecipients,receivedDateTime,body,bodyPreview,webLink",
+            "$select": (
+                "id,subject,from,toRecipients,receivedDateTime,body,bodyPreview,webLink,"
+                "parentFolderId,hasAttachments"
+            ),
         }
         cleaned_query = (query or "").strip()
         if cleaned_query:
@@ -432,25 +465,16 @@ class OutlookConnector(BaseConnector):
         next_url: str | None = GRAPH_MESSAGES_URL
 
         with httpx.Client(timeout=30.0) as client:
+            excluded_folders = self._resolve_excluded_folder_ids(client, headers)
             while next_url and (unlimited or fetched_total < max_items):
                 if should_cancel and should_cancel():
                     break
-                response = None
-                for attempt in range(5):
-                    response = client.get(
-                        next_url,
-                        headers=headers,
-                        params=params if next_url == GRAPH_MESSAGES_URL else None,
-                    )
-                    if response.status_code == 429:
-                        retry_after = float(
-                            response.headers.get("Retry-After") or (attempt + 1) * 2
-                        )
-                        time.sleep(min(retry_after, 15.0))
-                        continue
-                    break
-                if response is None:
-                    break
+                response = _graph_get(
+                    client,
+                    next_url,
+                    headers=headers,
+                    params=params if next_url == GRAPH_MESSAGES_URL else None,
+                )
                 if response.status_code == 401:
                     raise PermissionError(
                         "Microsoft Graph yetkilendirmesi reddedildi (401). "
@@ -458,16 +482,151 @@ class OutlookConnector(BaseConnector):
                     )
                 response.raise_for_status()
                 data = response.json()
-                batch = data.get("value") or []
-                if isinstance(batch, list) and batch:
-                    if not unlimited:
-                        remaining = max_items - fetched_total
-                        batch = batch[:remaining]
+                page = data.get("value") or []
+                if not isinstance(page, list) or not page:
+                    break
+
+                # Junk / Silinmis Ogeler elenir; sayfanin tamami elense bile sonraki sayfaya gecilir.
+                batch = [
+                    m
+                    for m in page
+                    if not (isinstance(m, dict) and m.get("parentFolderId") in excluded_folders)
+                ]
+                if not unlimited:
+                    batch = batch[: max_items - fetched_total]
+                if batch:
                     fetched_total += len(batch)
                     yield batch
-                else:
-                    break
                 next_url = data.get("@odata.nextLink")
+
+    def _resolve_excluded_folder_ids(
+        self, client: httpx.Client, headers: dict[str, str]
+    ) -> set[str]:
+        """Gereksiz (Junk) ve Silinmis Ogeler klasorlerinin kimliklerini bulur.
+
+        `$orderby` ile birlestirilen sunucu tarafi `$filter` Graph'ta sik hata verdigi icin
+        eleme istemci tarafinda `parentFolderId` ile yapilir. Kimlikler alinamazsa elenecek
+        bir sey yoktur ve uyari loglanir (senkron durmaz).
+        """
+        if not self._settings.OUTLOOK_EXCLUDE_JUNK_AND_DELETED:
+            return set()
+        folder_ids: set[str] = set()
+        for name in _EXCLUDED_WELL_KNOWN_FOLDERS:
+            try:
+                response = _graph_get(
+                    client,
+                    f"{GRAPH_BASE_URL}/me/mailFolders/{name}",
+                    headers=headers,
+                    params={"$select": "id"},
+                )
+                folder_id = str(response.json().get("id") or "") if response.is_success else ""
+            except (httpx.HTTPError, ValueError):
+                logger.warning("Outlook '%s' klasörü çözümlenemedi.", name, exc_info=True)
+                continue
+            if folder_id:
+                folder_ids.add(folder_id)
+            else:
+                logger.warning(
+                    "Outlook '%s' klasörü bulunamadı (HTTP %s); bu klasör elenmeyecek.",
+                    name,
+                    response.status_code,
+                )
+        return folder_ids
+
+    def _fetch_attachment_texts(
+        self, client: httpx.Client, headers: dict[str, str], message_id: str
+    ) -> tuple[list[str], list[dict[str, str]]]:
+        """Bir e-postanin desteklenen eklerini RAM'e indirip (ek adlari, metinler) doner."""
+        base_url = f"{GRAPH_MESSAGES_URL}/{quote(message_id, safe='')}/attachments"
+        max_bytes = self._settings.OUTLOOK_ATTACHMENT_MAX_MB * 1024 * 1024
+
+        listing = _graph_get(
+            client,
+            base_url,
+            headers=headers,
+            params={"$select": "id,name,size,contentType,isInline"},
+        )
+        if not listing.is_success:
+            logger.warning("Outlook ek listesi alınamadı (HTTP %s).", listing.status_code)
+            return [], []
+
+        names: list[str] = []
+        texts: list[dict[str, str]] = []
+        for att in listing.json().get("value") or []:
+            if not isinstance(att, dict) or att.get("isInline"):
+                continue  # imza logolari gibi gomulu gorseller
+            if att.get("@odata.type") not in (None, _FILE_ATTACHMENT_TYPE):
+                continue  # ic ice gonderilmis e-posta / takvim ogesi
+            name = str(att.get("name") or "").strip()
+            attachment_id = str(att.get("id") or "")
+            if not name:
+                continue
+            names.append(name)
+
+            if (
+                not attachment_id
+                or len(texts) >= MAX_ATTACHMENTS_PER_MESSAGE
+                or not is_supported_attachment(name)
+                or int(att.get("size") or 0) > max_bytes
+            ):
+                continue
+
+            detail = _graph_get(
+                client, f"{base_url}/{quote(attachment_id, safe='')}", headers=headers
+            )
+            if not detail.is_success:
+                continue
+            content = detail.json().get("contentBytes")
+            if not content:
+                continue
+            raw_bytes = base64.b64decode(content)
+            if len(raw_bytes) > max_bytes:
+                continue
+            text = extract_attachment_text(name, raw_bytes)
+            if text:
+                texts.append({"filename": name, "text": text})
+        return names, texts
+
+    def _enrich_with_attachments(
+        self,
+        records: list[RawRecord],
+        *,
+        access_token: str | None,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> None:
+        """Ekli e-postalara `_attachment_names` / `_attachments` ekler (yalnizca yeni kayitlar).
+
+        Tek bir e-postanin ek hatasi digerlerini ve e-postanin kendisini etkilemez.
+        """
+        if not self._settings.OUTLOOK_INDEX_ATTACHMENTS:
+            return
+        targets = [
+            r
+            for r in records
+            if isinstance(r.payload, dict)
+            and r.payload.get("hasAttachments")
+            and r.extra_metadata.get("email_id")
+        ]
+        if not targets:
+            return
+
+        token = access_token or self.get_access_token()
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        with httpx.Client(timeout=30.0) as client:
+            for record in targets:
+                if should_cancel and should_cancel():
+                    break
+                try:
+                    names, texts = self._fetch_attachment_texts(
+                        client, headers, str(record.extra_metadata["email_id"])
+                    )
+                except (httpx.HTTPError, ValueError):
+                    logger.warning("Outlook e-posta ekleri okunamadı (atlandı).", exc_info=True)
+                    continue
+                if names:
+                    record.payload["_attachment_names"] = names
+                if texts:
+                    record.payload["_attachments"] = texts
 
     def iter_document_batches(
         self,
@@ -518,6 +677,10 @@ class OutlookConnector(BaseConnector):
 
             if not records:
                 continue
+
+            self._enrich_with_attachments(
+                records, access_token=access_token, should_cancel=should_cancel
+            )
 
             for start in range(0, len(records), batch_size):
                 if should_cancel and should_cancel():
@@ -586,6 +749,12 @@ class OutlookConnector(BaseConnector):
             if not body_text:
                 body_text = str(msg.get("bodyPreview") or "").strip()
 
+            attachment_texts = [
+                (str(a.get("filename") or "ek"), str(a.get("text") or ""))
+                for a in msg.get("_attachments") or []
+            ]
+            attachment_names = [str(n) for n in msg.get("_attachment_names") or []]
+
             redact_flag = bool(record.extra_metadata.get("pii_redacted", True))
             redaction_count = 0
             if redact_flag:
@@ -594,6 +763,12 @@ class OutlookConnector(BaseConnector):
                 subject = subj_res.text
                 body_text = body_res.text
                 redaction_count = subj_res.total_redactions + body_res.total_redactions
+                masked_attachments: list[tuple[str, str]] = []
+                for att_name, att_text in attachment_texts:
+                    att_res = redact_sensitive_text(att_text)
+                    masked_attachments.append((att_name, att_res.text))
+                    redaction_count += att_res.total_redactions
+                attachment_texts = masked_attachments
 
             lines = [
                 "[Outlook E-posta]",
@@ -607,11 +782,16 @@ class OutlookConnector(BaseConnector):
                 lines.append(f"Tarih: {received_at}")
             if body_text:
                 lines.append(f"\nİçerik:\n{body_text}")
+            if attachment_names:
+                lines.append(f"\nEkler: {', '.join(attachment_names)}")
+            for att_name, att_text in attachment_texts:
+                lines.append(f"\n[Ek içeriği: {att_name}]\n{att_text}")
 
             extra = dict(record.extra_metadata)
             if sender:
                 extra["sender"] = sender
             extra["redaction_count"] = redaction_count
+            extra["attachment_count"] = len(attachment_names)
 
             parsed_items.append(
                 ParsedContent(

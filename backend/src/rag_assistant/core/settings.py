@@ -122,6 +122,11 @@ class Settings(BaseSettings):
     OUTLOOK_AUTHORITY: str = "https://login.microsoftonline.com/common"
     OUTLOOK_SCOPES: tuple[str, ...] = ("Mail.Read",)
     OUTLOOK_DEFAULT_CATEGORY: str = "iş"
+    # Gereksiz (Junk) ve Silinmis Ogeler klasorleri indekslenmez (Gmail'de spam/cop gibi)
+    OUTLOOK_EXCLUDE_JUNK_AND_DELETED: bool = True
+    # E-posta eklerini (PDF, DOCX, PPTX, XLSX, TXT, MD, CSV) RAM'de okuyup e-postayla birlikte indeksle
+    OUTLOOK_INDEX_ATTACHMENTS: bool = True
+    OUTLOOK_ATTACHMENT_MAX_MB: int = 10
 
     # Google (Gmail & Google Drive - Salt-Okunur OAuth 2.0 + PKCE) ayarlari
     GOOGLE_CREDENTIALS_PATH: Path = BACKEND_DIR / "credentials.json"
