@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     LLM_NUM_CTX: int = int(_LLM_YAML.get("num_ctx", 2048))
     LLM_KEEP_ALIVE: str = str(_LLM_YAML.get("keep_alive", "30m"))
     EMBEDDING_KEEP_ALIVE_SECONDS: int = int(_LLM_YAML.get("embedding_keep_alive_seconds", 1800))
+    # Bagli hesaplar icin periyodik arka plan senkronu (yalnizca yeni ogeler indekslenir)
+    AUTO_SYNC_ENABLED: bool = True
+    AUTO_SYNC_INTERVAL_MINUTES: int = 30
+    AUTO_SYNC_INITIAL_DELAY_SECONDS: int = 60
+
     PREWARM_ON_STARTUP: bool = bool(_LLM_YAML.get("prewarm_on_startup", True))
 
     # Dizin yollari
