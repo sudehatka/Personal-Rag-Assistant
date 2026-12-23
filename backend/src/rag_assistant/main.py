@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gc
 import logging
+import sys
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -20,6 +22,19 @@ from rag_assistant.core.settings import Settings, settings
 from rag_assistant.services.auto_sync import AutoSyncScheduler
 
 logger = logging.getLogger(__name__)
+
+
+def _yield_cpu_to_other_programs() -> None:
+    """Windows'ta süreç önceliğini bir kademe düşürür: arama sürerken fare ve pencereler takılmaz."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    below_normal = 0x4000
+    kernel32 = ctypes.windll.kernel32
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), below_normal)
 
 
 def _prewarm_ollama_models(app_settings: Settings) -> None:
@@ -63,6 +78,7 @@ def _prewarm_retrieval() -> None:
 
         started = time.perf_counter()
         get_rag_engine().warm_up()
+        gc.collect()  # model dönüşümünden kalan geçici bellek hemen bırakılsın
         logger.info("Arama hatti hazir (%.1f sn).", time.perf_counter() - started)
     except Exception:
         logger.warning("Arama hatti onceden isitilamadi.", exc_info=True)
@@ -86,6 +102,7 @@ def create_app(
             else None
         )
         if enable_background_tasks:
+            _yield_cpu_to_other_programs()
             threading.Thread(
                 target=_prewarm_ollama_models,
                 args=(app_settings,),

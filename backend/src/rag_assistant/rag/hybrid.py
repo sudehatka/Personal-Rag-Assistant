@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from collections import Counter
 from typing import Any
 
@@ -191,7 +192,8 @@ class BM25Index:
         # Kelimeler kok bicimiyle tutulur: "faturalarim" sorusu "fatura" gecen belgeyi bulur.
         header = f"{meta.get('filename', '')} {meta.get('sender', '')}"
         tokens = tokenize(f"{header} {header} {doc.page_content}", drop_stopwords=False)
-        return Counter(stem(fold(t)) for t in tokens)
+        # intern: aynı kelime on binlerce parçada tek nesne olarak tutulur, bellek azalır
+        return Counter(sys.intern(stem(fold(t))) for t in tokens)
 
     def search(self, query: str, *, k: int = 10) -> list[tuple[Document, float]]:
         if not self._docs:

@@ -331,9 +331,9 @@ class SmartRetriever:
         if cached is not None:
             return cached
 
-        # Eski surum onbelleklerini temizle
-        if len(self._bm25_cache) > 12:
-            self._bm25_cache.clear()
+        # Eski surumlerin indeksleri artik kullanilmaz; bellekte birikmesin
+        for old in [k for k in list(self._bm25_cache) if k[0] != version]:
+            self._bm25_cache.pop(old, None)
 
         docs = self._vector_store.get_documents_filtered(
             source_types=source_types,
