@@ -49,3 +49,26 @@ def test_amount_detection() -> None:
     )
     assert has_amount("Sipariş Tutarı\n₺249,90")
     assert not has_amount("Siparişiniz yolda")
+
+
+def test_bounced_mail_is_not_a_shipment():
+    def mail(key: str, subject: str, day: str) -> Document:
+        return Document(
+            page_content=subject,
+            metadata={
+                "source_type": "gmail",
+                "content_hash": key,
+                "filename": subject,
+                "upload_date": day,
+            },
+        )
+
+    found = find_records(
+        "kargom nerede",
+        ["nerede"],
+        [
+            mail("a", "Delivery Status Notification (Failure)", "2026-12-23"),
+            mail("b", "Siparişiniz kargoya verildi", "2026-12-15"),
+        ],
+    )
+    assert [d.metadata["content_hash"] for d in found] == ["b"]

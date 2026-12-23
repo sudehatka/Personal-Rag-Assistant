@@ -28,6 +28,8 @@ _KINDS: list[tuple[re.Pattern[str], re.Pattern[str]]] = [
 _PROMO_SUBJECT_RE = re.compile(
     r"indirim|firsat|kampanya|hediye|kazan|kupon|sepet|unuttun|son \d+ (?:saat|gun)|% ?\d|\d ?%"
 )
+# Gönderilemeyen e-posta bildirimleri "delivery" geçse de kargo kaydı değildir
+_BOUNCE_RE = re.compile(r"delivery status|mailer-daemon|undeliver|teslim edilemedi")
 _PRICE_QUESTION_RE = re.compile(
     r"tutar|fiyat|ucret|ne kadar|kac (?:tl|lira|para)|kaca (?:mal|geldi|aldim)"
 )
@@ -80,6 +82,9 @@ def find_records(query: str, topic_words: list[str], documents: list[Document]) 
         if meta.get("source_type") not in ("gmail", "outlook") or not meta.get("content_hash"):
             continue
         subject = fold(str(meta.get("filename", "")))
+        sender = fold(str(meta.get("sender", "")))
+        if _BOUNCE_RE.search(f"{subject} {sender}"):
+            continue
         if subject_re.search(subject) and not _PROMO_SUBJECT_RE.search(subject):
             mails.setdefault(str(meta["content_hash"]), []).append(doc)
 
