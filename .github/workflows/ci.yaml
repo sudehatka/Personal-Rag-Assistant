@@ -37,7 +37,7 @@ jobs:
         run: pytest
 
       - name: Run offline evaluation suite
-        run: python evaluation/run_eval.py --no-mlflow
+        run: python evaluation/run_eval.py
 
   frontend:
     name: Frontend Typecheck, Lint & Build

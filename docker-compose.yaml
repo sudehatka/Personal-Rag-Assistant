@@ -54,18 +54,5 @@ services:
       - ollama_models:/root/.ollama
     restart: unless-stopped
 
-  # Opsiyonel: MLflow degerlendirme sonuclarini arayuzde incelemek icin
-  # `docker compose --profile mlflow up -d` -> http://localhost:5000
-  mlflow:
-    image: ghcr.io/mlflow/mlflow:v2.19.0
-    container_name: rag-assistant-mlflow
-    profiles: ["mlflow"]
-    ports:
-      - "127.0.0.1:5000:5000"
-    volumes:
-      - ./backend/mlruns:/mlruns
-    command: mlflow ui --host 0.0.0.0 --port 5000 --backend-store-uri file:///mlruns
-    restart: unless-stopped
-
 volumes:
   ollama_models:

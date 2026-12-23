@@ -12,7 +12,7 @@ Tamamen yerel bilgisayarınızda çalışan, gizlilik odaklı kişisel **RAG (Re
   - **Outlook (Microsoft Graph):** Yerel MSAL Device Code akışı, salt-okunur e-posta senkronizasyonu ve PII maskeleme.
   - **LinkedIn:** Dışa aktarılan `.zip` / `.csv` arşivlerini yerel olarak indeksler.
 - **Kişisel Planlayıcı & Hava Durumu:** Günlük/haftalık/aylık yapılacaklar listesi, sohbetten doğal dil ile görev ekleme/sorgulama ve Open-Meteo hava durumu kartı.
-- **Mühendislik Altyapısı:** YAML tabanlı konfigürasyon (`backend/configs/`), Prometheus `/metrics`, MLflow değerlendirme hattı, Pytest + Ruff + Pre-commit + GitHub Actions CI, Docker Compose ve MkDocs dokümantasyonu.
+- **Mühendislik Altyapısı:** YAML tabanlı konfigürasyon (`backend/configs/`), recall / MRR / mAP ölçen değerlendirme betiği, Pytest + Ruff + Pre-commit + GitHub Actions CI, Docker Compose ve MkDocs dokümantasyonu.
 
 ## Kişisel Asistan Olarak Nasıl Çalışır?
 
@@ -44,6 +44,32 @@ Drive'daki sunumda yatırım bütçesi nedir?
 Son 5 mailimi özetle.
 ```
 
+## RAG Hattı ve Derste Anlatılan Kavramlar
+
+Her soru aşağıdaki adımlardan geçer; hangi adımların çalıştığı backend günlüğünde `Arama adimlari: ...` satırında
+görülür.
+
+| Kavram | Projedeki karşılığı |
+| --- | --- |
+| Chunking | `rag/vector_store.py`: 800 karakterlik, 150 karakter örtüşen parçalar |
+| Embedding | Ollama üzerinde yerel `bge-m3` |
+| Vektör veritabanı ve indeksleme | ChromaDB (`rag/vector_store.py`) |
+| Metadata ekleme | Kaynak türü, dosya yolu, gönderen, tarih, sayfa, kategori |
+| Routing | Soru takvime mi, bir klasör listesine mi, hangi kaynağa mı ait? (`services/chat.py`, `rag/retriever.py`) |
+| Rewrite | Takip sorularını önceki turla tamamlama, konu taşımayan kalıpları çıkarma |
+| Retrieve (mixed retrieval) | Vektör araması + BM25 anahtar kelime araması + dosya adı eşleştirme |
+| Fusion | Sıralamaların Reciprocal Rank Fusion ile birleştirilmesi (`rag/hybrid.py`) |
+| Rerank | `BAAI/bge-reranker-v2-m3` cross-encoder (`rag/reranker.py`) |
+| Read / Predict | `qwen2.5:7b`, yalnızca bulunan parçalara dayanarak cevaplar (`rag/engine.py`) |
+| Memory | Sohbet geçmişi (`core/chat_store.py`) |
+| Kaynakça denetimi | Cevaptaki her `[n]` işareti kaynak metinle karşılaştırılır, desteklemeyen kaynak atılır (`rag/citations.py`) |
+| İçerik filtresi | Şifre, TCKN, IBAN, kart ve anahtar maskeleme (`core/privacy.py`) |
+| İnsan geri bildirimi | Cevap altındaki beğen / beğenme düğmeleri (`/api/feedback`) |
+| Değerlendirme | recall@k, MRR, mAP, accuracy, LLM judge (`evaluation/rag_eval.py`) |
+
+`backend/configs/rag.yaml` içinde `rag_mode: naive` yapılırsa yalnızca vektör araması çalışır (Naive RAG:
+retrieve → read). Varsayılan `advanced` düzeni rewrite → retrieve → fusion → rerank → read sırasını izler.
+
 ## Mimari Yapı
 
 ```text
@@ -52,15 +78,15 @@ personal-rag-assistant/
 │   ├── src/rag_assistant/
 │   │   ├── api/routers/      # chat, chats, documents, connectors, planner, health
 │   │   ├── services/         # chat, ingestion, sync iş mantığı
-│   │   ├── rag/              # engine, retriever, vector_store, prompts
+│   │   ├── rag/              # engine, retriever, hybrid, reranker, citations, vector_store
 │   │   ├── connectors/       # base + gmail, drive, outlook, linkedin, desktop, local
 │   │   ├── planner/          # doğal dil görev yöneticisi + hava durumu
-│   │   ├── core/             # settings, logging, privacy, metrics, chat_store
+│   │   ├── core/             # settings, logging, privacy, feedback, chat_store
 │   │   ├── schemas/          # Pydantic istek/yanıt modelleri
 │   │   └── main.py           # FastAPI uygulama fabrikası
 │   ├── configs/              # rag.yaml, llm.yaml, prompts.yaml
 │   ├── tests/                # unit/, api/, integration/
-│   ├── evaluation/           # dataset.json + run_eval.py (MLflow)
+│   ├── evaluation/           # rag_eval.py (arama + cevap), run_eval.py (kurallar)
 │   ├── Dockerfile
 │   └── pyproject.toml
 ├── frontend/src/
@@ -77,6 +103,9 @@ personal-rag-assistant/
 ```
 
 ## Kurulum ve Çalıştırma
+
+> **Windows'ta tek tıkla:** Kurulum bir kez yapıldıktan sonra `Asistani-Baslat.bat` dosyasına çift tıklamak yeterlidir.
+> Ollama'yı, backend'i ve arayüzü açar, belgeler belleğe alınınca tarayıcıyı başlatır.
 
 ### 1. Ön Gereksinimler
 
@@ -118,9 +147,8 @@ npm run dev
 # Host makinedeki yerel Ollama ile
 docker compose up --build
 
-# İsteğe bağlı: Container içi Ollama veya MLflow UI ile
+# İsteğe bağlı: Container içi Ollama ile
 docker compose --profile ollama up --build
-docker compose --profile mlflow up -d   # http://localhost:5000
 ```
 
 ## Geliştirici Komutları (`tasks.py`)
@@ -131,7 +159,7 @@ inv frontend   # Next.js frontend sunucusunu başlatır (:3010)
 inv test       # Pytest birim, API ve entegrasyon testlerini çalıştırır
 inv lint       # Ruff + TypeScript + ESLint kontrollerini çalıştırır
 inv format     # Ruff ile otomatik biçimlendirme yapar
-inv eval       # Değerlendirme veri setini çalıştırır ve MLflow'a kaydeder
+inv eval       # Değerlendirme betiklerini çalıştırır
 inv docs       # MkDocs dokümantasyonunu yerel olarak sunar
 ```
 
@@ -140,5 +168,4 @@ inv docs       # MkDocs dokümantasyonunu yerel olarak sunar
 - **Uygulama Arayüzü:** `http://localhost:3010`
 - **API Dokümantasyonu (Swagger):** `http://localhost:8010/docs`
 - **Sağlık Kontrolü:** `http://localhost:8010/api/health`
-- **Prometheus Metrikleri:** `http://localhost:8010/metrics`
 - **Detaylı Dokümantasyon:** `docs/` dizini (`mkdocs.yml`)

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import AsyncIterator, Iterator
+from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
@@ -12,12 +14,18 @@ from fastapi.concurrency import run_in_threadpool
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
 
-from rag_assistant.core.metrics import LLM_TTFT_SECONDS
+from rag_assistant.connectors.desktop import get_desktop_watcher_service
 from rag_assistant.core.settings import Settings, settings
+from rag_assistant.rag.citations import ground_citations
+from rag_assistant.rag.listing import answer_listing
 from rag_assistant.rag.prompts import PromptRegistry, get_prompt_registry
+from rag_assistant.rag.reranker import get_reranker
 from rag_assistant.rag.retriever import _FOLLOWUP_REF_RE, RetrievalResult, SmartRetriever
+from rag_assistant.rag.text_utils import clean_for_reading, display_title, mail_body, mail_preview
 from rag_assistant.rag.vector_store import VectorStoreManager, get_vector_store_manager
-from rag_assistant.schemas import ChatRequest, ChatResponse
+from rag_assistant.schemas import ChatRequest, ChatResponse, SourceMetadata
+
+logger = logging.getLogger(__name__)
 
 _DRAFT_OR_REWRITE_RE = re.compile(
     r"(?:cevap\s+(?:yaz|taslağ|hazırla)|yanıt\s+(?:yaz|taslağ|hazırla)|mail\s+(?:yaz|taslağ|hazırla)|metin\s+(?:yaz|hazırla)|düzelt|çevir|ingilizceye|türkçeye|özetle|kısalt|genişlet)",
@@ -30,6 +38,27 @@ NO_EVIDENCE_REPLY = (
     "İlgili e-postayı (**Gmail / Outlook**) veya belgeyi (**Drive / Masaüstü / Yerel Dosya**) "
     "senkronize ettikten sonra tekrar sorabilirsin."
 )
+
+
+_DUMP_LIMIT = 3500
+
+
+def _local_time(iso: str) -> str:
+    """UTC kayıt tarihini bilgisayarın yerel saatine göre okunur biçime çevirir."""
+    try:
+        return (
+            datetime.fromisoformat(iso.replace("Z", "+00:00"))
+            .astimezone()
+            .strftime("%d.%m.%Y %H:%M")
+        )
+    except ValueError:
+        return iso[:16].replace("T", " ")
+
+
+def _drop_echoed_question(answer: str) -> str:
+    """Model cevaba soruyu tekrar ederek başladıysa o ilk satırı atar."""
+    first, _, rest = answer.strip().partition("\n")
+    return rest.strip() if rest.strip() and first.rstrip(" *").endswith("?") else answer
 
 
 class RAGEngine:
@@ -50,7 +79,10 @@ class RAGEngine:
             vector_store=self._vector_store,
             prompts=self._prompts,
             app_settings=self._settings,
+            # Testlerde sahte depo verildiginde agir model yuklenmez
+            reranker=get_reranker() if vector_store_manager is None else None,
         )
+        self._lists_real_folders = vector_store_manager is None
         self._injected_llm = llm
         self._llm_cache: dict[str, Any] = {}
         self._llm = llm or self._get_or_create_llm(self._settings.LLM_MODEL)
@@ -67,7 +99,8 @@ class RAGEngine:
             base_url=self._settings.OLLAMA_BASE_URL,
             temperature=self._settings.LLM_TEMPERATURE,
             num_ctx=self._settings.LLM_NUM_CTX,
-            repeat_penalty=1.15,
+            repeat_penalty=1.1,
+            num_predict=700,
             keep_alive=self._settings.LLM_KEEP_ALIVE,
         )
         self._llm_cache[target] = instance
@@ -84,17 +117,49 @@ class RAGEngine:
         if not full:
             return None
 
-        meta_parts = [f"**Kaynak:** {full['filename']}", f"**Tür:** `{full['source_type']}`"]
-        if full.get("upload_date"):
-            meta_parts.append(f"**Tarih:** {str(full['upload_date'])[:16].replace('T', ' ')}")
+        source_type = str(full["source_type"])
+        title = display_title(str(full["filename"]), source_type)
+        meta_parts = []
         if full.get("sender"):
             meta_parts.append(f"**Gönderen:** {full['sender']}")
+        if full.get("upload_date"):
+            meta_parts.append(f"**Tarih:** {_local_time(str(full['upload_date']))}")
+        if top_source.location and source_type == "desktop":
+            meta_parts.append(f"**Konum:** {top_source.location}")
 
-        return (
-            f"### 📄 {full['filename']}\n\n"
-            + " · ".join(meta_parts)
-            + f"\n\n---\n\n{full['content']}"
+        content = clean_for_reading(str(full["content"]))
+        if source_type in ("gmail", "outlook"):
+            content = mail_body(content)
+        if len(content) > _DUMP_LIMIT:
+            content = (
+                content[:_DUMP_LIMIT].rstrip()
+                + "…\n\n_Metnin tamamı için aşağıdaki kaynağa tıklayıp "
+                "**Tam İçeriği Görüntüle** düğmesini kullanabilirsin._"
+            )
+        return f"### {title} [1]\n\n" + " · ".join(meta_parts) + f"\n\n---\n\n{content}"
+
+    @staticmethod
+    def _build_mail_list_reply(retrieval: RetrievalResult) -> str | None:
+        """ "Son 5 mailim ne?" gibi soruları LLM'siz, birebir kayıtlardan listeler."""
+        if not retrieval.list_only or not retrieval.documents:
+            return None
+        count = len(retrieval.documents)
+        heading = (
+            f"Evet, son günlerde öne çıkan {count} e-posta var:"
+            if retrieval.important_only
+            else f"En yeni {count} e-posta:"
         )
+        lines = [heading, ""]
+        for number, doc in enumerate(retrieval.documents, start=1):
+            meta = doc.metadata or {}
+            title = display_title(str(meta.get("filename", "")), str(meta.get("source_type", "")))
+            sender = re.sub(r"\s*<[^>]+>", "", str(meta.get("sender") or "")).strip(' "')
+            preview = mail_preview(doc.page_content)
+            detail = " · ".join(p for p in (sender, _local_time(str(meta.get("upload_date")))) if p)
+            lines.append(f"{number}. **{title}** [{number}]  \n   {detail}")
+            if preview:
+                lines.append(f"   \n   {preview}")
+        return "\n".join(lines)
 
     @staticmethod
     def _is_conversational_draft_followup(request: ChatRequest) -> bool:
@@ -106,6 +171,18 @@ class RAGEngine:
     ) -> tuple[list[BaseMessage], RetrievalResult, str | None]:
         """Sorgu icin ilgili belgeleri ceker; kesin yanit (refusal/dump) veya LLM mesaj dizisi doner."""
         query = request.query.strip()
+        if self._lists_real_folders and not request.source_type and not request.category:
+            folders = get_desktop_watcher_service().get_status()["folders"]
+            listing = answer_listing(query, self._vector_store, folders)
+            if listing is not None:
+                routed = RetrievalResult(
+                    documents=[],
+                    sources=listing.sources,
+                    filters_applied={},
+                    steps=["routing"],
+                )
+                return [], routed, listing.answer
+
         retrieval = self._retriever.retrieve(
             query,
             source_type=request.source_type,
@@ -116,7 +193,12 @@ class RAGEngine:
         # 1) Tam belge/mail dokumu istendiyse direkt eksiksiz metni goster
         dump_reply = self._build_full_dump_reply(retrieval)
         if dump_reply is not None:
+            retrieval.sources = retrieval.sources[:1]
             return [], retrieval, dump_reply
+
+        list_reply = self._build_mail_list_reply(retrieval)
+        if list_reply is not None:
+            return [], retrieval, list_reply
 
         # 2) Sikica kaynaga bagli RAG: small-talk ve gecmise dayali taslak yazimi haricinde
         # belge bulunamazsa uydurmak yerine acikca reddet!
@@ -162,8 +244,9 @@ class RAGEngine:
                     content=(
                         f"CONTEXT (SAĞLANAN KAYNAKLAR):{recency_note}\n{context_text}\n\n"
                         f"KULLANICI SORUSU:\n{query}\n\n"
-                        "SADECE SAĞLANAN CONTEXT'E DAYAN. Kaynak ID'lerini ([1], [2], ...) değiştirme. "
-                        "Cevabın yalnızca soruya verilen yanıt olsun; kaynak listesi veya talimat yazma."
+                        "Yalnızca yukarıdaki kaynaklara dayanarak Türkçe cevap ver. "
+                        "Her cümlenin sonuna bilgiyi aldığın kaynağın numarasını [1] biçiminde ekle. "
+                        "Cevap kaynaklarda yoksa sadece 'Bu bilgi kaynaklarda bulunamadı.' yaz."
                     )
                 )
             )
@@ -199,8 +282,27 @@ class RAGEngine:
         return [{"type": "token", "content": direct_reply}, {"type": "done"}]
 
     @staticmethod
-    def _observe_ttft(model_name: str, started_at: float) -> None:
-        LLM_TTFT_SECONDS.labels(model=model_name).observe(time.perf_counter() - started_at)
+    def _log_first_token(model_name: str, started_at: float) -> None:
+        logger.info("Ilk kelime %.1f sn (%s).", time.perf_counter() - started_at, model_name)
+
+    def warm_up(self) -> None:
+        self._retriever.warm_up()
+
+    @staticmethod
+    def _finalize(answer: str, retrieval: RetrievalResult) -> tuple[str, list[SourceMetadata]]:
+        """Kaynakçayı denetler: yalnızca cevabı gerçekten destekleyen kaynaklar kalır."""
+        if not retrieval.documents:
+            return answer.strip(), []
+        text, used = ground_citations(_drop_echoed_question(answer), retrieval.documents)
+        return text, SmartRetriever.extract_sources([retrieval.documents[i] for i in used])
+
+    @classmethod
+    def _final_event(cls, answer: str, retrieval: RetrievalResult) -> dict[str, Any] | None:
+        """Akış bittiğinde denetlenmiş metni ve kaynakçayı arayüze bildirir."""
+        text, sources = cls._finalize(answer, retrieval)
+        if text == answer.strip() and sources == retrieval.sources:
+            return None
+        return {"type": "final", "content": text, "sources": [s.model_dump() for s in sources]}
 
     def answer(self, request: ChatRequest) -> ChatResponse:
         """Tam yaniti senkron olarak uretir (/api/chat)."""
@@ -211,8 +313,8 @@ class RAGEngine:
         else:
             model_name, llm = self._resolve_llm(request)
             ai_msg = llm.invoke(messages)
-            self._observe_ttft(model_name, t0)
-            answer_text = str(ai_msg.content or "").strip()
+            self._log_first_token(model_name, t0)
+            answer_text, retrieval.sources = self._finalize(str(ai_msg.content or ""), retrieval)
 
         return ChatResponse(
             answer=answer_text,
@@ -232,13 +334,18 @@ class RAGEngine:
         model_name, llm = self._resolve_llm(request)
         t0 = time.perf_counter()
         first_seen = False
+        pieces: list[str] = []
         for chunk in llm.stream(messages):
             piece = str(chunk.content or "")
             if piece:
+                pieces.append(piece)
                 if not first_seen:
                     first_seen = True
-                    self._observe_ttft(model_name, t0)
+                    self._log_first_token(model_name, t0)
                 yield {"type": "token", "content": piece}
+        final = self._final_event("".join(pieces), retrieval)
+        if final is not None:
+            yield final
         yield {"type": "done"}
 
     async def astream_answer(self, request: ChatRequest) -> AsyncIterator[dict[str, Any]]:
@@ -253,13 +360,18 @@ class RAGEngine:
         model_name, llm = self._resolve_llm(request)
         t0 = time.perf_counter()
         first_seen = False
+        pieces: list[str] = []
         async for chunk in llm.astream(messages):
             piece = str(chunk.content or "")
             if piece:
+                pieces.append(piece)
                 if not first_seen:
                     first_seen = True
-                    self._observe_ttft(model_name, t0)
+                    self._log_first_token(model_name, t0)
                 yield {"type": "token", "content": piece}
+        final = self._final_event("".join(pieces), retrieval)
+        if final is not None:
+            yield final
         yield {"type": "done"}
 
 

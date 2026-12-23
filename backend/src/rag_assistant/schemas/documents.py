@@ -20,6 +20,11 @@ class SourceMetadata(BaseModel):
     content_hash: str = Field(..., description="Icerigin SHA-256 ozeti")
     page: int | None = Field(default=None, description="Varsa sayfa veya slayt numarasi")
     chunk_index: int | None = Field(default=None, description="Belge icindeki parca sirasi")
+    title: str | None = Field(default=None, description="Ekranda gosterilecek okunur baslik")
+    sender: str | None = Field(default=None, description="E-postanin gondereni")
+    location: str | None = Field(default=None, description="Yerel dosyanin tam yolu veya klasoru")
+    url: str | None = Field(default=None, description="Kaynagin Gmail / Drive baglantisi")
+    snippet: str | None = Field(default=None, description="Cevabin dayandigi metin parcasi")
 
 
 class UploadResponse(BaseModel):

@@ -13,7 +13,6 @@ from rag_assistant.connectors.gmail import GmailConnector, get_gmail_connector
 from rag_assistant.connectors.google_auth import get_google_auth_manager
 from rag_assistant.connectors.google_drive import GoogleDriveConnector, get_google_drive_connector
 from rag_assistant.connectors.outlook import OutlookConnector, get_outlook_connector
-from rag_assistant.core.metrics import DOCUMENTS_INGESTED_TOTAL, PII_REDACTIONS_TOTAL
 from rag_assistant.core.settings import Settings, settings
 from rag_assistant.rag.vector_store import VectorStoreManager, get_vector_store_manager
 from rag_assistant.schemas import SyncJobSource, SyncJobStartRequest, SyncJobState
@@ -296,8 +295,6 @@ class SyncJobManager:
             if "batch_redacted" in info:
                 red = int(info["batch_redacted"])
                 self._inc(job_id, redacted=red)
-                if red:
-                    PII_REDACTIONS_TOTAL.labels(source_type="gmail").inc(red)
 
         for docs_batch in connector.iter_document_batches(
             limit=request.limit,
@@ -315,7 +312,6 @@ class SyncJobManager:
                 break
             indexed, chunks_added, dupes = manager.add_document_groups(
                 [[doc] for doc in docs_batch],
-                embed_batch_size=96,
             )
             self._inc(
                 job_id,
@@ -324,8 +320,6 @@ class SyncJobManager:
                 duplicates=dupes,
                 chunks_added=chunks_added,
             )
-            if indexed:
-                DOCUMENTS_INGESTED_TOTAL.labels(source_type="gmail", status="indexed").inc(indexed)
 
     def _run_outlook(
         self,
@@ -358,8 +352,6 @@ class SyncJobManager:
             if "batch_redacted" in info:
                 red = int(info["batch_redacted"])
                 self._inc(job_id, redacted=red)
-                if red:
-                    PII_REDACTIONS_TOTAL.labels(source_type="outlook").inc(red)
 
         for docs_batch in connector.iter_document_batches(
             limit=request.limit,
@@ -375,7 +367,6 @@ class SyncJobManager:
                 break
             indexed, chunks_added, dupes = manager.add_document_groups(
                 [[doc] for doc in docs_batch],
-                embed_batch_size=96,
             )
             self._inc(
                 job_id,
@@ -384,10 +375,6 @@ class SyncJobManager:
                 duplicates=dupes,
                 chunks_added=chunks_added,
             )
-            if indexed:
-                DOCUMENTS_INGESTED_TOTAL.labels(source_type="outlook", status="indexed").inc(
-                    indexed
-                )
 
     def _run_drive(
         self,
@@ -416,8 +403,6 @@ class SyncJobManager:
             if "batch_redacted" in info:
                 red = int(info["batch_redacted"])
                 self._inc(job_id, redacted=red)
-                if red:
-                    PII_REDACTIONS_TOTAL.labels(source_type="google_drive").inc(red)
             if info.get("current_item"):
                 self._update(
                     job_id,
@@ -441,7 +426,6 @@ class SyncJobManager:
                 break
             indexed, chunks_added, dupes = manager.add_document_groups(
                 file_groups,
-                embed_batch_size=96,
             )
             self._inc(
                 job_id,
@@ -450,10 +434,6 @@ class SyncJobManager:
                 duplicates=dupes,
                 chunks_added=chunks_added,
             )
-            if indexed:
-                DOCUMENTS_INGESTED_TOTAL.labels(source_type="google_drive", status="indexed").inc(
-                    indexed
-                )
 
 
 @lru_cache

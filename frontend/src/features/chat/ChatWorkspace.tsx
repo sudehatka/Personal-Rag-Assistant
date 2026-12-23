@@ -14,6 +14,8 @@ import {
   Paperclip,
   RotateCcw,
   Sparkles,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -21,6 +23,7 @@ import {
   ALLOWED_EXTENSIONS,
   DEFAULT_CATEGORIES,
   type ChatMessage,
+  type FeedbackRating,
 } from "@/lib/types";
 import { SourceBadges } from "./SourceBadges";
 
@@ -38,6 +41,7 @@ interface ChatWorkspaceProps {
   onSelectCategory: (category: string | null) => void;
   onSelectSourceType: (sourceType: string | null) => void;
   onSendMessage: (query: string) => Promise<void>;
+  onFeedback: (messageId: string, rating: FeedbackRating) => Promise<void>;
   onUploadFiles: (files: File[], category: string) => Promise<void>;
   onAddTodoFromMessage: (text: string) => Promise<void>;
   onClearChat: () => void;
@@ -94,6 +98,7 @@ export function ChatWorkspace({
   onSelectCategory,
   onSelectSourceType,
   onSendMessage,
+  onFeedback,
   onUploadFiles,
   onAddTodoFromMessage,
   onClearChat,
@@ -534,6 +539,45 @@ export function ChatWorkspace({
 
                           {!msg.isStreaming && msg.sources && msg.sources.length > 0 && (
                             <SourceBadges sources={msg.sources} />
+                          )}
+
+                          {!msg.isStreaming && !msg.isError && (
+                            <div className="mt-3 flex items-center gap-1 text-[11px] text-zinc-500">
+                              <span className="mr-1">
+                                {msg.feedback
+                                  ? "Geri bildirimin kaydedildi"
+                                  : "Bu cevap doğru mu?"}
+                              </span>
+                              {(["up", "down"] as const).map((rating) => {
+                                const Icon =
+                                  rating === "up" ? ThumbsUp : ThumbsDown;
+                                const active = msg.feedback === rating;
+                                return (
+                                  <button
+                                    key={rating}
+                                    type="button"
+                                    aria-pressed={active}
+                                    aria-label={
+                                      rating === "up"
+                                        ? "Cevabı beğen"
+                                        : "Cevabı beğenme"
+                                    }
+                                    onClick={() =>
+                                      void onFeedback(msg.id, rating)
+                                    }
+                                    className={`rounded-md p-1 transition-colors hover:bg-white/[0.06] ${
+                                      active
+                                        ? rating === "up"
+                                          ? "text-emerald-400"
+                                          : "text-rose-400"
+                                        : "hover:text-zinc-200"
+                                    }`}
+                                  >
+                                    <Icon className="h-3.5 w-3.5" />
+                                  </button>
+                                );
+                              })}
+                            </div>
                           )}
                         </div>
                       )}

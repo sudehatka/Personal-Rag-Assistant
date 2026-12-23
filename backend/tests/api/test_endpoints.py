@@ -5,15 +5,10 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 
-def test_root_and_prometheus_metrics(api_client: TestClient) -> None:
+def test_root(api_client: TestClient) -> None:
     root = api_client.get("/")
     assert root.status_code == 200
-    body = root.json()
-    assert body["metrics"] == "/metrics"
-
-    metrics = api_client.get("/metrics")
-    assert metrics.status_code == 200
-    assert "rag_http_requests_total" in metrics.text
+    assert root.json()["health"] == "/api/health"
 
 
 def test_google_callback_rejects_invalid_state_and_escapes_xss(api_client: TestClient) -> None:

@@ -2,6 +2,7 @@ import type { ChatSession } from "./chatHistory";
 import type {
   CalendarRangeResponse,
   ChatRequest,
+  FeedbackRating,
   ChatResponse,
   DesktopConfigUpdateRequest,
   DesktopStatusResponse,
@@ -279,6 +280,22 @@ export async function sendChatQuery(
   return parseResponse<ChatResponse>(response);
 }
 
+export async function sendFeedback(payload: {
+  rating: FeedbackRating;
+  question: string;
+  answer: string;
+  sources: string[];
+}): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/feedback`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  await parseResponse<{ status: string }>(response);
+}
+
 export interface StreamChatMeta {
   sources: SourceMetadata[];
   retrieved_chunks: number;
@@ -292,6 +309,8 @@ export async function streamChatQuery(
   callbacks: {
     onMeta?: (meta: StreamChatMeta) => void;
     onToken: (token: string) => void;
+    /** Kaynakçası denetlenmiş son metin; akan metnin yerine geçer. */
+    onFinal?: (content: string, sources: SourceMetadata[]) => void;
   }
 ): Promise<void> {
   const response = await fetch(`${API_BASE_URL}/api/chat/stream`, {
@@ -331,6 +350,11 @@ export async function streamChatQuery(
       });
     } else if (event.type === "token" && typeof event.content === "string") {
       callbacks.onToken(event.content);
+    } else if (event.type === "final" && typeof event.content === "string") {
+      callbacks.onFinal?.(
+        event.content,
+        (event.sources as SourceMetadata[]) ?? []
+      );
     } else if (event.type === "error") {
       const detail =
         typeof event.detail === "string" ? event.detail : "Yanıt üretilemedi.";

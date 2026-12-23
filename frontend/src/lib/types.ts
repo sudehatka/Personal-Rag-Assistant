@@ -26,7 +26,14 @@ export interface SourceMetadata {
   content_hash: string;
   page: number | null;
   chunk_index: number | null;
+  title?: string | null;
+  sender?: string | null;
+  location?: string | null;
+  url?: string | null;
+  snippet?: string | null;
 }
+
+export type FeedbackRating = "up" | "down";
 
 export interface ChatHistoryItem {
   role: "user" | "assistant";
@@ -232,6 +239,8 @@ export interface ChatMessage {
   createdAt: string;
   isError?: boolean;
   isStreaming?: boolean;
+  /** Kullanıcının beğen/beğenme geri bildirimi */
+  feedback?: FeedbackRating;
 }
 
 export interface ToastItem {

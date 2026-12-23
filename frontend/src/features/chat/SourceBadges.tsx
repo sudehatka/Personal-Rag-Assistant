@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   Copy,
+  ExternalLink,
   Eye,
   FileText,
   Loader2,
@@ -127,17 +128,20 @@ export function SourceBadges({ sources }: SourceBadgesProps) {
                   : "border-white/10 bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:bg-white/[0.06] hover:text-white"
               }`}
             >
+              <span className="font-mono text-[10px] text-indigo-300">
+                [{idx + 1}]
+              </span>
               <FileText className="h-3 w-3 shrink-0 text-zinc-400 group-hover:text-zinc-200" />
-              <span className="max-w-[170px] truncate font-medium">
-                {src.filename}
+              <span className="max-w-[260px] truncate font-medium">
+                {src.title ?? src.filename}
               </span>
               {src.page !== null && (
                 <span className="font-mono text-[10px] text-zinc-400">
                   · s.{src.page}
                 </span>
               )}
-              <span className="rounded bg-white/[0.07] px-1.5 py-px text-[10px] capitalize text-zinc-400">
-                {src.category}
+              <span className="rounded bg-white/[0.07] px-1.5 py-px text-[10px] text-zinc-400">
+                {sourceTypeLabel(src.source_type)}
               </span>
               <ChevronDown
                 className={`h-3 w-3 text-zinc-500 transition-transform ${
@@ -160,7 +164,16 @@ export function SourceBadges({ sources }: SourceBadgesProps) {
           >
             <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3 text-xs backdrop-blur-md">
               <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
-                <MetaField label="Dosya / Konu" value={activeSource.filename} />
+                <MetaField
+                  label="Dosya / Konu"
+                  value={activeSource.title ?? activeSource.filename}
+                />
+                {activeSource.sender && (
+                  <MetaField label="Gönderen" value={activeSource.sender} />
+                )}
+                {activeSource.location && (
+                  <MetaField label="Konum" value={activeSource.location} />
+                )}
                 <MetaField
                   label="Kategori"
                   value={activeSource.category}
@@ -179,8 +192,34 @@ export function SourceBadges({ sources }: SourceBadgesProps) {
                 />
               </div>
 
+              {activeSource.snippet && (
+                <div className="mt-3">
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    Cevabın dayandığı bölüm
+                  </p>
+                  <blockquote className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap border-l-2 border-indigo-400/40 pl-2.5 text-[11px] leading-relaxed text-zinc-300">
+                    {activeSource.snippet}
+                  </blockquote>
+                </div>
+              )}
+
               {activeSource.content_hash && (
-                <div className="mt-3 flex justify-end border-t border-white/[0.07] pt-2.5">
+                <div className="mt-3 flex justify-end gap-2 border-t border-white/[0.07] pt-2.5">
+                  {activeSource.url && (
+                    <a
+                      href={activeSource.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.06]"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>
+                        {activeSource.source_type === "gmail"
+                          ? "Gmail'de aç"
+                          : "Drive'da aç"}
+                      </span>
+                    </a>
+                  )}
                   <button
                     type="button"
                     onClick={() => void handleOpenFullContent(activeSource)}
@@ -217,7 +256,7 @@ export function SourceBadges({ sources }: SourceBadgesProps) {
               <div className="flex items-start justify-between gap-3 border-b border-white/10 px-4 py-3">
                 <div className="min-w-0">
                   <h3 className="truncate text-sm font-semibold text-zinc-100">
-                    {viewerData?.filename ?? activeSource?.filename ?? "Kaynak"}
+                    {viewerData?.filename ?? activeSource?.title ?? "Kaynak"}
                   </h3>
                   {viewerData && (
                     <p className="mt-0.5 text-[11px] text-zinc-400">

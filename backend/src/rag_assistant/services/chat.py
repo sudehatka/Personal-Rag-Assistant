@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from fastapi import HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 
+from rag_assistant.core.activity import answering
 from rag_assistant.core.settings import Settings, settings
 from rag_assistant.planner.tasks import handle_planner_message
 from rag_assistant.rag.engine import get_rag_engine
@@ -37,7 +38,8 @@ class ChatService:
 
         engine = get_rag_engine()
         try:
-            return await run_in_threadpool(engine.answer, request)
+            with answering():
+                return await run_in_threadpool(engine.answer, request)
         except Exception as exc:
             logger.exception("Sohbet yaniti uretilirken hata olustu: %s", exc)
             raise HTTPException(
@@ -78,8 +80,9 @@ class ChatService:
 
         engine = get_rag_engine()
         try:
-            async for event in engine.astream_answer(request):
-                yield json.dumps(event, ensure_ascii=False) + "\n"
+            with answering():
+                async for event in engine.astream_answer(request):
+                    yield json.dumps(event, ensure_ascii=False) + "\n"
         except Exception as exc:
             logger.exception("Akisli sohbet hatasi: %s", exc)
             yield (

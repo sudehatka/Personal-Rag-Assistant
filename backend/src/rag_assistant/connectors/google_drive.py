@@ -29,6 +29,7 @@ from pypdf import PdfReader
 
 from rag_assistant.connectors.base import BaseConnector, ParsedContent, RawRecord
 from rag_assistant.connectors.google_auth import GoogleAuthManager, get_google_auth_manager
+from rag_assistant.connectors.local import read_pdf_page
 from rag_assistant.core.privacy import redact_sensitive_text
 from rag_assistant.core.settings import Settings, settings
 
@@ -526,7 +527,7 @@ class GoogleDriveConnector(BaseConnector):
         reader = PdfReader(io.BytesIO(raw_bytes))
         pages: list[tuple[str, int | None]] = []
         for idx, page in enumerate(reader.pages, start=1):
-            text = (page.extract_text() or "").strip()
+            text = read_pdf_page(page)
             if text:
                 pages.append((text, idx))
         return pages

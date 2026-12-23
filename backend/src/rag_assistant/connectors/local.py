@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from pathlib import Path
 from typing import Any
 
 from docx import Document as DocxDocument
 from openpyxl import load_workbook
 from pptx import Presentation
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader
 
 from rag_assistant.connectors.base import BaseConnector, ParsedContent, RawRecord
 from rag_assistant.core.settings import settings
@@ -24,6 +25,25 @@ def decode_text_bytes(raw_bytes: bytes) -> str:
         except UnicodeDecodeError:
             continue
     return raw_bytes.decode("utf-8", errors="ignore")
+
+
+_DATE_LINE_RE = re.compile(r"^\s*\d{1,2}[./]\d{1,2}[./]\d{4}\b", re.MULTILINE)
+
+
+def read_pdf_page(page: PageObject) -> str:
+    """Sayfa metnini okur; tarih tablolarında (ör. akademik takvim) satır düzenini korur.
+
+    Düz okuma tablo sütunlarını birbirinden koparır ve tarih ile açıklama eşleşmez.
+    """
+    text = (page.extract_text() or "").strip()
+    if len(_DATE_LINE_RE.findall(text)) < 6:
+        return text
+    try:
+        layout = page.extract_text(extraction_mode="layout") or ""
+    except Exception:
+        return text
+    rows = [re.sub(r"[ \t]{2,}", " | ", line.strip()) for line in layout.splitlines()]
+    return "\n".join(row for row in rows if row) or text
 
 
 class LocalFileConnector(BaseConnector):
@@ -111,7 +131,7 @@ class LocalFileConnector(BaseConnector):
         items: list[ParsedContent] = []
 
         for page_idx, page in enumerate(reader.pages, start=1):
-            text = (page.extract_text() or "").strip()
+            text = read_pdf_page(page)
             if not text:
                 continue
 

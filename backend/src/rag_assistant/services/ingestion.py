@@ -11,7 +11,6 @@ from fastapi.concurrency import run_in_threadpool
 
 from rag_assistant.connectors.linkedin import LinkedInConnector
 from rag_assistant.connectors.local import LocalFileConnector
-from rag_assistant.core.metrics import DOCUMENTS_INGESTED_TOTAL
 from rag_assistant.core.settings import Settings, settings
 from rag_assistant.rag.vector_store import get_vector_store_manager
 from rag_assistant.schemas import UploadResponse
@@ -72,7 +71,6 @@ class IngestionService:
         manager = get_vector_store_manager()
 
         if await run_in_threadpool(manager.has_content_hash, content_hash):
-            DOCUMENTS_INGESTED_TOTAL.labels(source_type="local_file", status="duplicate").inc()
             return UploadResponse(
                 status="duplicate",
                 message="Bu dosya içeriği veritabanında zaten mevcut; tekrar kayıt oluşturulmadı.",
@@ -123,7 +121,6 @@ class IngestionService:
 
         if not indexed:
             target_path.unlink(missing_ok=True)
-            DOCUMENTS_INGESTED_TOTAL.labels(source_type="local_file", status="duplicate").inc()
             return UploadResponse(
                 status="duplicate",
                 message="Bu dosya içeriği veritabanında zaten mevcut; tekrar kayıt oluşturulmadı.",
@@ -135,7 +132,6 @@ class IngestionService:
                 upload_date=upload_date,
             )
 
-        DOCUMENTS_INGESTED_TOTAL.labels(source_type="local_file", status="indexed").inc()
         return UploadResponse(
             status="indexed",
             message=f"'{safe_name}' başarıyla kaydedildi ve {chunks_added} parça halinde indekslendi.",
@@ -190,7 +186,6 @@ class IngestionService:
         manager = get_vector_store_manager()
 
         if await run_in_threadpool(manager.has_content_hash, content_hash):
-            DOCUMENTS_INGESTED_TOTAL.labels(source_type="linkedin", status="duplicate").inc()
             return UploadResponse(
                 status="duplicate",
                 message="Bu LinkedIn verisi daha önce indekslenmiş; mükerrer kayıt oluşturulmadı.",
@@ -243,7 +238,6 @@ class IngestionService:
 
         if not indexed:
             target_path.unlink(missing_ok=True)
-            DOCUMENTS_INGESTED_TOTAL.labels(source_type="linkedin", status="duplicate").inc()
             return UploadResponse(
                 status="duplicate",
                 message="Bu LinkedIn verisi daha önce indekslenmiş; mükerrer kayıt oluşturulmadı.",
@@ -255,7 +249,6 @@ class IngestionService:
                 upload_date=upload_date,
             )
 
-        DOCUMENTS_INGESTED_TOTAL.labels(source_type="linkedin", status="indexed").inc()
         return UploadResponse(
             status="indexed",
             message=(

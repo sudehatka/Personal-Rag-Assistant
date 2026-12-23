@@ -1,48 +1,47 @@
-# Değerlendirme ve Gözlemlenebilirlik
+# Değerlendirme
 
-## Prometheus Metrikleri (`/metrics`)
+## Arama ve cevap kalitesi (`evaluation/rag_eval.py`)
 
-Backend uygulaması, Prometheus uyumlu metrikleri `GET /metrics` adresinden sunar (`rag_assistant/core/metrics.py`):
+`evaluation/rag_cases.json` kurgusal belgelerden ve elle etiketlenmiş sorulardan oluşur; kişisel veri içermez. Betik bu
+belgeleri geçici bir indekse yükler ve aynı soruları iki düzende çalıştırır.
 
-| Metrik Adı | Tür | Açıklama |
-| --- | --- | --- |
-| `rag_http_requests_total` | Counter | Yöntem, yol ve durum koduna göre HTTP istek sayısı |
-| `rag_http_request_duration_seconds` | Histogram | HTTP uç noktası yanıt süresi dağılımı |
-| `rag_chat_requests_total` | Counter | Sohbet istekleri (`stream` / `sync`, `rag` / `general` / `planner`) |
-| `rag_llm_ttft_seconds` | Histogram | İlk token üretim süresi (Time-To-First-Token) |
-| `rag_documents_ingested_total` | Counter | Bağlayıcı türüne göre indekslenen belge sayısı |
-| `rag_indexed_chunks_total` | Gauge | ChromaDB içindeki aktif vektör parçası sayısı |
-
-## Otomatik Değerlendirme ve MLflow Takibi
-
-`backend/evaluation/run_eval.py` betiği, hem deterministik çevrimdışı kontrolleri (yönlendirme, gizlilik maskeleme, planlayıcı niyet çıkarımı) hem de opsiyonel canlı RAG hattını (`--live`) ölçer ve sonuçları **MLflow** üzerine kaydeder.
-
-### Çalıştırma
+| Ölçüm | Anlamı |
+| --- | --- |
+| recall@k | Doğru belgelerin ne kadarı ilk k sonuçta? |
+| MRR | İlk doğru belge kaçıncı sırada? |
+| mAP | Birden fazla doğru belge varsa hepsi üst sıralarda mı? |
+| accuracy | Cevap beklenen bilgiyi içeriyor mu? (`--answers`) |
+| citation_precision / recall | Kaynakça doğru belgeleri mi gösteriyor? (`--answers`) |
+| llm_judge | Yerel model cevabı doğru buluyor mu? (`--answers`) |
 
 ```bash
-# Çevrimdışı değerlendirme + MLflow kaydı (varsayılan: backend/mlruns)
 cd backend
-python evaluation/run_eval.py
-
-# Canlı Ollama + ChromaDB RAG değerlendirmesi
-python evaluation/run_eval.py --live
-
-# CI ortamında MLflow olmadan hızlı doğrulama
-python evaluation/run_eval.py --no-mlflow
+python evaluation/rag_eval.py            # yalnızca arama
+python evaluation/rag_eval.py --answers  # cevap ve kaynakça ile birlikte
 ```
 
-### MLflow Arayüzünü Başlatma
+Son ölçüm (21 soru, 21 belge, k=3):
 
-Docker Compose üzerinden MLflow profilini ayağa kaldırabilirsiniz:
+| Ölçüm | Naive RAG | Advanced RAG |
+| --- | --- | --- |
+| recall@3 | 0,905 | 1,000 |
+| MRR | 0,905 | 1,000 |
+| mAP | 0,905 | 1,000 |
 
-```bash
-docker compose --profile mlflow up -d
-# Ardından tarayıcıda: http://localhost:5000
-```
+Veri seti küçük olduğu için bu sayılar kesin başarı oranı değil, iki düzen arasındaki farkı gösteren bir karşılaştırmadır.
+
+## Kural tabanlı parçalar (`evaluation/run_eval.py`)
+
+Selamlaşma / belge sorusu ayrımı, gizlilik maskeleme ve planlayıcı komutlarının doğruluğunu ölçer.
+
+## İnsan geri bildirimi
+
+Her cevabın altındaki beğen / beğenme düğmeleri `backend/data/feedback.jsonl` dosyasına yazılır; `GET /api/feedback`
+toplamları döner. Dosya yalnızca bu bilgisayarda kalır.
 
 ## Sürekli Entegrasyon (CI)
 
 `.github/workflows/ci.yaml` her `push` ve `pull_request` işleminde iki paralel iş çalıştırır:
 
-1. **Backend:** `ruff check`, `ruff format --check`, `pytest` ve `python evaluation/run_eval.py --no-mlflow`
+1. **Backend:** `ruff check`, `ruff format --check`, `pytest` ve `python evaluation/run_eval.py`
 2. **Frontend:** `npx tsc --noEmit`, `npm run lint` ve `npm run build`

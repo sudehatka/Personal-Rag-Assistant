@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from functools import lru_cache
 from typing import Any
 
@@ -10,8 +11,30 @@ from langchain_core.documents import Document
 from langchain_ollama import OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from rag_assistant.core.activity import wait_until_idle
 from rag_assistant.core.settings import Settings, settings
 from rag_assistant.schemas import SourcesResponse, SourceSummary
+
+# SQLite tek sorguda sinirli sayida degisken kabul eder: ~32 bin parcayi asan bir koleksiyonda
+# limitsiz `get()` "too many SQL variables" hatasiyla coker. Bu yuzden her okuma sayfalanir.
+_PAGE_SIZE = 5000
+_DELETE_BATCH = 500
+
+
+def _merge_overlapping(parts: list[str]) -> str:
+    """Ardisik parcalarin ortusen (chunk_overlap) kisimlarini tekrar etmeden birlestirir."""
+    merged = ""
+    for raw in parts:
+        part = raw.strip()
+        if not part:
+            continue
+        if not merged:
+            merged = part
+            continue
+        window = min(len(merged), len(part), 400)
+        size = next((n for n in range(window, 14, -1) if merged.endswith(part[:n])), 0)
+        merged = merged + part[size:] if size else f"{merged}\n{part}"
+    return merged
 
 
 class VectorStoreManager:
@@ -34,6 +57,33 @@ class VectorStoreManager:
         self._store: Chroma | None = None
         self._corpus_version: int = 0
         self._sources_cache: tuple[int, dict[str, Any]] | None = None
+        self._corpus: dict[str, Document] = {}
+        self._corpus_loaded_version: int = -1
+        self._corpus_lock = threading.Lock()
+
+    def _get_paged(
+        self, *, where: dict[str, Any] | None = None, include: list[str] | None = None
+    ) -> dict[str, list[Any]]:
+        """Koleksiyonu sayfa sayfa okuyup tek sonuc olarak doner (buyuk indekslerde guvenli)."""
+        fields = include or []
+        merged: dict[str, list[Any]] = {"ids": [], **{name: [] for name in fields}}
+        offset = 0
+        while True:
+            kwargs: dict[str, Any] = {"include": fields, "limit": _PAGE_SIZE, "offset": offset}
+            if where is not None:
+                kwargs["where"] = where
+            page = self.store._collection.get(**kwargs)
+            ids = page.get("ids") or []
+            merged["ids"].extend(ids)
+            for name in fields:
+                merged[name].extend(page.get(name) or [])
+            if len(ids) < _PAGE_SIZE:
+                return merged
+            offset += _PAGE_SIZE
+
+    def _delete_ids(self, ids: list[str]) -> None:
+        for start in range(0, len(ids), _DELETE_BATCH):
+            self.store._collection.delete(ids=ids[start : start + _DELETE_BATCH])
 
     @property
     def corpus_version(self) -> int:
@@ -134,12 +184,34 @@ class VectorStoreManager:
         if not sanitized_chunks:
             return False, 0
 
-        self.store.add_documents(documents=sanitized_chunks, ids=ids)
-        self._bump_version()
+        self._embed_and_store(sanitized_chunks, ids)
+        self._remember_added(ids, sanitized_chunks)
         return True, len(sanitized_chunks)
 
+    def _embed_and_store(self, chunks: list[Document], ids: list[str], batch: int = 16) -> None:
+        """Buyuk dosyalari kucuk partilerle vektorlestirir, hepsi hazir olunca birlikte yazar.
+
+        Boylece arada sorulan soru beklemez ve yarida kesilen dosya eksik kaydedilmez.
+        """
+        if len(chunks) <= batch:
+            self.store.add_documents(documents=chunks, ids=ids)
+            return
+        texts = [chunk.page_content for chunk in chunks]
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), batch):
+            wait_until_idle()
+            vectors.extend(self._embeddings.embed_documents(texts[start : start + batch]))
+        for start in range(0, len(texts), _DELETE_BATCH):
+            end = start + _DELETE_BATCH
+            self.store._collection.upsert(
+                ids=ids[start:end],
+                documents=texts[start:end],
+                metadatas=[dict(chunk.metadata) for chunk in chunks[start:end]],
+                embeddings=vectors[start:end],
+            )
+
     def add_document_groups(
-        self, groups: list[list[Document]], *, embed_batch_size: int = 96
+        self, groups: list[list[Document]], *, embed_batch_size: int = 16
     ) -> tuple[int, int, int]:
         """Birden fazla kaynagi (mail/belge) tek seferde, toplu embedding ile indeksler.
 
@@ -175,12 +247,13 @@ class VectorStoreManager:
             indexed_sources += 1
 
         for start in range(0, len(all_chunks), embed_batch_size):
+            wait_until_idle()
             self.store.add_documents(
                 documents=all_chunks[start : start + embed_batch_size],
                 ids=all_ids[start : start + embed_batch_size],
             )
         if all_chunks:
-            self._bump_version()
+            self._remember_added(all_ids, all_chunks)
         return indexed_sources, len(all_chunks), duplicates
 
     @staticmethod
@@ -219,14 +292,6 @@ class VectorStoreManager:
             category=category,
         )
 
-        # Filtreli aramada eşleşen kayıt sayısını aşmamak için ön kontrol
-        if where_filter is not None:
-            matched = self.store._collection.get(where=where_filter, include=[])
-            matched_count = len(matched.get("ids", []))
-            if matched_count == 0:
-                return []
-            top_k = min(top_k, matched_count)
-
         return self.store.similarity_search(
             query=query,
             k=top_k,
@@ -252,13 +317,6 @@ class VectorStoreManager:
             category=category,
         )
 
-        if where_filter is not None:
-            matched = self.store._collection.get(where=where_filter, include=[])
-            matched_count = len(matched.get("ids", []))
-            if matched_count == 0:
-                return []
-            top_k = min(top_k, matched_count)
-
         results = self.store.similarity_search_with_score(
             query=query,
             k=top_k,
@@ -277,14 +335,14 @@ class VectorStoreManager:
         normalized = source_type.strip()
         if not normalized:
             return 0
-        matched = self.store._collection.get(
+        matched = self._get_paged(
             where={"source_type": normalized},
             include=[],
         )
         ids: list[str] = list(matched.get("ids") or [])
         if not ids:
             return 0
-        self.store._collection.delete(ids=ids)
+        self._delete_ids(ids)
         self._bump_version()
         return len(ids)
 
@@ -295,24 +353,7 @@ class VectorStoreManager:
         if not normalized_hash or not normalized_cat:
             return 0
 
-        matched = self.store._collection.get(
-            where={"content_hash": normalized_hash},
-            include=["metadatas"],
-        )
-        ids: list[str] = list(matched.get("ids") or [])
-        metadatas: list[dict[str, Any]] = list(matched.get("metadatas") or [])
-        if not ids:
-            return 0
-
-        updated_metadatas: list[dict[str, Any]] = []
-        for meta in metadatas:
-            next_meta = dict(meta or {})
-            next_meta["category"] = normalized_cat
-            updated_metadatas.append(next_meta)
-
-        self.store._collection.update(ids=ids, metadatas=updated_metadatas)
-        self._bump_version()
-        return len(ids)
+        return self.update_source_metadata(normalized_hash, {"category": normalized_cat})
 
     def delete_by_content_hash(self, content_hash: str) -> int:
         """Verilen content_hash değerine ait tüm parçaları ChromaDB'den kalıcı olarak siler."""
@@ -326,24 +367,19 @@ class VectorStoreManager:
         ids: list[str] = list(matched.get("ids") or [])
         if not ids:
             return 0
-        self.store._collection.delete(ids=ids)
+        self._delete_ids(ids)
         self._bump_version()
         return len(ids)
 
     def get_existing_metadata_values(self, source_type: str, key: str) -> set[str]:
         """Belirli source_type icinde daha once indekslenmis metadata kimliklerini doner."""
-        matched = self.store._collection.get(
-            where={"source_type": source_type.strip()},
-            include=["metadatas"],
-        )
-        values: set[str] = set()
-        for meta in matched.get("metadatas") or []:
-            if not meta:
-                continue
-            val = str(meta.get(key) or "").strip()
-            if val:
-                values.add(val)
-        return values
+        wanted = source_type.strip()
+        values = {
+            str(doc.metadata.get(key) or "").strip()
+            for doc in self._load_corpus()
+            if doc.metadata.get("source_type") == wanted
+        }
+        return values - {""}
 
     def get_source_content(self, content_hash: str) -> dict[str, Any] | None:
         """Bir content_hash'e ait tum parcalari chunk_index sirasiyla birlestirip tam metni doner."""
@@ -361,13 +397,13 @@ class VectorStoreManager:
 
         paired = sorted(
             zip(docs, metas, strict=False),
-            key=lambda pair: (
-                int((pair[1] or {}).get("page") or 0),
-                int((pair[1] or {}).get("chunk_index") or 0),
-            ),
+            key=lambda pair: int((pair[1] or {}).get("chunk_index") or 0),
         )
         first_meta = dict(paired[0][1] or {})
-        full_text = "\n\n".join(str(text).strip() for text, _ in paired if text)
+        pages: dict[int, list[str]] = {}
+        for text, meta in paired:
+            pages.setdefault(int((meta or {}).get("page") or 0), []).append(str(text or ""))
+        full_text = "\n\n".join(_merge_overlapping(parts) for parts in pages.values())
         return {
             "content_hash": normalized,
             "filename": str(first_meta.get("filename", "unknown")),
@@ -386,33 +422,82 @@ class VectorStoreManager:
         category: str | None = None,
     ) -> list[Document]:
         """Hibrit BM25 ve tarih sirali arama icin filtrelenmis tum parcalari doner."""
-        conditions: list[dict[str, Any]] = []
-        cleaned_types = [s.strip() for s in (source_types or []) if s and s.strip()]
-        if len(cleaned_types) == 1:
-            conditions.append({"source_type": cleaned_types[0]})
-        elif len(cleaned_types) > 1:
-            conditions.append({"source_type": {"$in": cleaned_types}})
-        if category and category.strip():
-            conditions.append({"category": category.strip()})
-
-        where_filter: dict[str, Any] | None = None
-        if len(conditions) == 1:
-            where_filter = conditions[0]
-        elif len(conditions) > 1:
-            where_filter = {"$and": conditions}
-
-        kwargs: dict[str, Any] = {"include": ["documents", "metadatas"]}
-        if where_filter is not None:
-            kwargs["where"] = where_filter
-
-        raw = self.store._collection.get(**kwargs)
-        docs = raw.get("documents") or []
-        metas = raw.get("metadatas") or []
+        wanted = {t.strip() for t in (source_types or []) if t and t.strip()}
+        cat = (category or "").strip()
         return [
-            Document(page_content=str(text or ""), metadata=dict(meta or {}))
-            for text, meta in zip(docs, metas, strict=False)
-            if text
+            doc
+            for doc in self._load_corpus()
+            if (not wanted or doc.metadata.get("source_type") in wanted)
+            and (not cat or doc.metadata.get("category") == cat)
         ]
+
+    def _load_corpus(self) -> list[Document]:
+        """Tum parcalari bellekte tutar; indeks degisince yalnizca yeni/silinen parcalari isler."""
+        with self._corpus_lock:
+            version = self._corpus_version
+            if self._corpus_loaded_version == version:
+                return list(self._corpus.values())
+
+            if not self._corpus:
+                raw = self._get_paged(include=["documents", "metadatas"])
+                self._merge_into_corpus(raw)
+            else:
+                current = self._get_paged()["ids"]
+                current_set = set(current)
+                for gone in [i for i in self._corpus if i not in current_set]:
+                    del self._corpus[gone]
+                missing = [i for i in current if i not in self._corpus]
+                for start in range(0, len(missing), _DELETE_BATCH):
+                    self._merge_into_corpus(
+                        self.store._collection.get(
+                            ids=missing[start : start + _DELETE_BATCH],
+                            include=["documents", "metadatas"],
+                        )
+                    )
+            self._corpus_loaded_version = version
+            return list(self._corpus.values())
+
+    def _remember_added(self, ids: list[str], chunks: list[Document]) -> None:
+        """Yeni parcalari bellekteki kopyaya da ekler; indeksi bastan okumak gerekmez."""
+        with self._corpus_lock:
+            in_sync = bool(self._corpus) and self._corpus_loaded_version == self._corpus_version
+            if in_sync:
+                self._merge_into_corpus(
+                    {
+                        "ids": ids,
+                        "documents": [chunk.page_content for chunk in chunks],
+                        "metadatas": [dict(chunk.metadata) for chunk in chunks],
+                    }
+                )
+            self._bump_version()
+            if in_sync:
+                self._corpus_loaded_version = self._corpus_version
+
+    def _merge_into_corpus(self, raw: Any) -> None:
+        for doc_id, text, meta in zip(
+            raw.get("ids") or [],
+            raw.get("documents") or [],
+            raw.get("metadatas") or [],
+            strict=False,
+        ):
+            if text:
+                self._corpus[doc_id] = Document(page_content=str(text), metadata=dict(meta or {}))
+
+    def update_source_metadata(self, content_hash: str, fields: dict[str, Any]) -> int:
+        """Bir kaynagin tum parcalarinda verilen metadata alanlarini gunceller."""
+        raw = self.store._collection.get(
+            where={"content_hash": content_hash}, include=["metadatas"]
+        )
+        ids = list(raw.get("ids") or [])
+        if not ids:
+            return 0
+        metas = [{**(meta or {}), **fields} for meta in raw.get("metadatas") or []]
+        self.store._collection.update(ids=ids, metadatas=metas)
+        with self._corpus_lock:
+            for doc_id in ids:
+                self._corpus.pop(doc_id, None)
+        self._bump_version()
+        return len(ids)
 
     def _get_sources_snapshot(self) -> dict[str, Any]:
         """Tum benzersiz kaynaklari surum bazli bellek onbellegiyle doner."""
@@ -420,8 +505,7 @@ class VectorStoreManager:
         if cached is not None and cached[0] == self._corpus_version:
             return cached[1]
 
-        raw = self.store._collection.get(include=["metadatas"])
-        metadatas: list[dict[str, Any]] = raw.get("metadatas") or []
+        metadatas: list[dict[str, Any]] = [doc.metadata for doc in self._load_corpus()]
 
         grouped: dict[str, dict[str, Any]] = {}
         categories: set[str] = set()

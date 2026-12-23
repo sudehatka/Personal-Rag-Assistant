@@ -11,6 +11,4 @@ token.json
 token_cache.bin
 .env
 .env.*
-mlruns/
-mlflow.db
 tests/

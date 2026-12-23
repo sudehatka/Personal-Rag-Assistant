@@ -44,4 +44,4 @@ nav:
   - Sistem Mimarisi: architecture.md
   - Veri Bağlayıcıları: connectors.md
   - Gizlilik ve Güvenlik: privacy-and-security.md
-  - Değerlendirme ve Gözlemlenebilirlik: evaluation-and-observability.md
+  - Değerlendirme: evaluation-and-observability.md

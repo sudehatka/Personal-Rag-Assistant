@@ -9,7 +9,7 @@
 - **Çoklu Veri Bağlayıcıları:** Yerel dosyalar (PDF, DOCX, PPTX, XLSX, CSV, TXT, MD), canlı Masaüstü klasör izleyici, Gmail, Google Drive, Outlook ve LinkedIn arşivi.
 - **Gizlilik Katmanı:** İndeksleme öncesi T.C. Kimlik No (checksum doğrulamalı), IBAN (mod-97), kredi kartı (Luhn), API anahtarı, PEM özel anahtar ve OTP/doğrulama e-postaları otomatik maskelenir veya filtrelenir.
 - **Doğal Dil Planlayıcı:** Sohbetten doğrudan görev ekleme, listeleme ve tamamlama (*"yarın saat 15:00'te doktora gitmem lazım"*).
-- **Üretim Seviyesi Mühendislik:** YAML konfigürasyon yönetimi, Prometheus `/metrics`, MLflow değerlendirme hattı, Pytest + Ruff + Pre-commit + GitHub Actions CI ve Docker Compose desteği.
+- **Üretim Seviyesi Mühendislik:** YAML konfigürasyon yönetimi, recall / MRR / mAP değerlendirmesi, Pytest + Ruff + Pre-commit + GitHub Actions CI ve Docker Compose desteği.
 
 ## Hızlı Başlangıç
 
@@ -55,4 +55,4 @@ docker compose up --build
 
 - **Arayüz:** `http://localhost:3010`
 - **API / Swagger:** `http://localhost:8010/docs`
-- **Prometheus Metrikleri:** `http://localhost:8010/metrics`
+

@@ -4,10 +4,18 @@ chunk_size: 800
 chunk_overlap: 150
 retrieval_k: 6
 general_retrieval_k: 4
-doc_hint_retrieval_k: 6
+doc_hint_retrieval_k: 5
 default_max_distance: 0.88
 broad_max_distance: 1.12
-max_context_chars_per_chunk: 1100
+# Advanced RAG: mixed retrieval (vektor + anahtar kelime) -> fusion -> rerank
+# "naive" yapilirsa yalnizca vektor aramasi calisir (karsilastirma icin)
+rag_mode: advanced
+rerank_enabled: true
+rerank_model: BAAI/bge-reranker-v2-m3
+rerank_candidates: 12
+rerank_max_tokens: 224
+rerank_min_score: 0.02
+max_context_chars_per_chunk: 900
 history_max_messages: 8
 default_category: genel
 

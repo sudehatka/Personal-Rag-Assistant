@@ -149,8 +149,9 @@ def test_hybrid_recency_sorts_latest_email_first_across_gmail_and_outlook() -> N
     engine = RAGEngine(vector_store_manager=fake_store, llm=_FakeLLM())  # type: ignore[arg-type]
 
     _, retrieval, _ = engine.prepare_turn(ChatRequest(query="son gelen mail nedir?"))
+    # Tekil soru: yalnızca en yeni e-postanın kendisi gösterilir ve kaynak olarak verilir
     assert retrieval.used_recency_sort is True
-    assert len(retrieval.sources) == 2
+    assert len(retrieval.sources) == 1
     assert retrieval.sources[0].filename == "Aralık Fatura Ekstresi"
     assert retrieval.sources[0].source_type == "outlook"
 

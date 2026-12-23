@@ -62,11 +62,12 @@ def test(ctx):
 
 
 @task
-def eval(ctx, live: bool = False):
-    """RAG degerlendirme setini (MLflow destekli) calistirir."""
-    flag = " --live" if live else ""
+def eval(ctx, answers: bool = False):
+    """RAG degerlendirme setini calistirir."""
+    flag = " --answers" if answers else ""
     with ctx.cd(str(BACKEND_DIR)):
-        ctx.run(f'"{_py()}" evaluation/run_eval.py{flag}')
+        ctx.run(f'"{_py()}" evaluation/run_eval.py')
+        ctx.run(f'"{_py()}" evaluation/rag_eval.py{flag}')
 
 
 @task

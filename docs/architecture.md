@@ -12,11 +12,10 @@ flowchart TD
 
     API --> SVC["Servis Katmanı<br/>services/{chat,ingestion,sync}"]
     API --> PLAN["Planlayıcı Modülü<br/>planner/{tasks,weather}"]
-    API --> METRICS["Prometheus /metrics<br/>core/metrics.py"]
 
     SVC --> PRIV["Gizlilik & Maskeleme<br/>core/privacy.py"]
     SVC --> CONN["Bağlayıcılar (Connectors)<br/>local, desktop, gmail, drive, outlook, linkedin"]
-    SVC --> RAG["RAG Motoru<br/>rag/{engine,retriever,vector_store,prompts}"]
+    SVC --> RAG["RAG Motoru<br/>rag/{engine,retriever,hybrid,reranker,citations,vector_store}"]
 
     CFG["YAML Konfigürasyonlar<br/>configs/{rag,llm,prompts}.yaml"] -.-> RAG
     CFG -.-> API
@@ -24,7 +23,7 @@ flowchart TD
     RAG --> CHROMA[("ChromaDB Vektör Deposu<br/>backend/chroma_db")]
     RAG --> OLLAMA["Yerel Ollama Sunucusu (:11434)<br/>qwen2.5:7b + bge-m3"]
 
-    EVAL["Değerlendirme & MLflow<br/>evaluation/run_eval.py"] -.-> RAG
+    EVAL["Değerlendirme<br/>evaluation/rag_eval.py + run_eval.py"] -.-> RAG
     EVAL -.-> PRIV
     EVAL -.-> PLAN
 ```
@@ -40,12 +39,12 @@ personal-rag-assistant/
 │   │   ├── rag/              # RAG çekirdeği (engine, retriever, vector_store, prompts)
 │   │   ├── connectors/       # Veri kaynakları (base, local, desktop, gmail, drive, outlook, linkedin)
 │   │   ├── planner/          # Doğal dil görev yöneticisi ve hava durumu
-│   │   ├── core/             # settings, logging, privacy, metrics, chat_store
+│   │   ├── core/             # settings, logging, privacy, feedback, chat_store
 │   │   ├── schemas/          # Pydantic istek/yanıt şemaları
 │   │   └── main.py           # FastAPI uygulama fabrikası (create_app)
 │   ├── configs/              # rag.yaml, llm.yaml, prompts.yaml
 │   ├── tests/                # unit/, api/, integration/
-│   ├── evaluation/           # dataset.json + run_eval.py (MLflow)
+│   ├── evaluation/           # rag_eval.py + run_eval.py
 │   ├── Dockerfile
 │   └── pyproject.toml
 ├── frontend/src/
@@ -81,13 +80,14 @@ sequenceDiagram
         API->>R: Small-talk değilse vektör araması
         R-->>API: Mesafe eşiğinden geçen parçalar (chunks)
         API-->>FE: SSE event: meta (sources)
-        API->>O: Async token akışı (num_ctx=2048)
+        API->>O: Async token akışı (num_ctx=4096)
         loop Her token üretildiğinde
             O-->>API: token parçası
             API-->>FE: SSE event: token
             FE->>U: Hafif akış balonu anlık güncellenir
         end
-        API-->>FE: SSE event: done (total_seconds, ttft)
+        API-->>FE: final (kaynakçası denetlenmiş cevap)
+        API-->>FE: done
     end
 ```
 

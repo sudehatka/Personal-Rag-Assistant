@@ -97,6 +97,13 @@ class Settings(BaseSettings):
     DOC_HINT_RETRIEVAL_K: int = int(_RAG_YAML.get("doc_hint_retrieval_k", 3))
     DEFAULT_MAX_DISTANCE: float = float(_RAG_YAML.get("default_max_distance", 0.86))
     BROAD_MAX_DISTANCE: float = float(_RAG_YAML.get("broad_max_distance", 1.08))
+    # "advanced": mixed retrieval + fusion + rerank · "naive": yalnizca vektor aramasi
+    RAG_MODE: str = str(_RAG_YAML.get("rag_mode", "advanced"))
+    RERANK_ENABLED: bool = bool(_RAG_YAML.get("rerank_enabled", True))
+    RERANK_MODEL: str = str(_RAG_YAML.get("rerank_model", "BAAI/bge-reranker-v2-m3"))
+    RERANK_CANDIDATES: int = int(_RAG_YAML.get("rerank_candidates", 16))
+    RERANK_MAX_TOKENS: int = int(_RAG_YAML.get("rerank_max_tokens", 256))
+    RERANK_MIN_SCORE: float = float(_RAG_YAML.get("rerank_min_score", 0.02))
     MAX_CONTEXT_CHARS_PER_CHUNK: int = int(_RAG_YAML.get("max_context_chars_per_chunk", 700))
     HISTORY_MAX_MESSAGES: int = int(_RAG_YAML.get("history_max_messages", 6))
     DEFAULT_CATEGORY: str = str(_RAG_YAML.get("default_category", "genel"))
@@ -171,6 +178,10 @@ class Settings(BaseSettings):
     @property
     def chats_storage_path(self) -> Path:
         return self.DATA_DIR / "chats.json"
+
+    @property
+    def feedback_path(self) -> Path:
+        return self.DATA_DIR / "feedback.jsonl"
 
     @property
     def google_data_dir(self) -> Path:

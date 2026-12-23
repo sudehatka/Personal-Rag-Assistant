@@ -1,19 +1,17 @@
-"""Personal RAG Assistant değerlendirme (evaluation) ve MLflow takip betiği.
+"""Kural tabanlı parçaların (yönlendirme, gizlilik maskeleme, planlayıcı) doğruluk ölçümü.
+
+Arama ve cevap kalitesi için `rag_eval.py` kullanılır.
 
 Kullanım:
     python evaluation/run_eval.py
-    python evaluation/run_eval.py --live
-    python evaluation/run_eval.py --no-mlflow --output evaluation/last_report.json
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import tempfile
-import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -138,93 +136,6 @@ def evaluate_planner(cases: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def evaluate_live_rag(cases: list[dict[str, Any]]) -> dict[str, Any]:
-    from rag_assistant.rag.engine import RAGEngine
-    from rag_assistant.rag.vector_store import VectorStoreManager
-
-    vs = VectorStoreManager()
-    engine = RAGEngine(vector_store=vs)
-
-    latencies: list[float] = []
-    source_matches = 0
-    keyword_scores: list[float] = []
-    details: list[dict[str, Any]] = []
-
-    for case in cases:
-        t0 = time.perf_counter()
-        result = engine.answer(case["query"])
-        elapsed = time.perf_counter() - t0
-        latencies.append(elapsed)
-
-        has_sources = len(result.get("sources", [])) > 0
-        source_ok = has_sources == case["expect_sources"]
-        source_matches += int(source_ok)
-
-        answer_lower = str(result.get("answer", "")).lower()
-        keywords = case.get("expected_keywords", [])
-        if keywords:
-            kw_score = sum(1 for kw in keywords if kw.lower() in answer_lower) / len(keywords)
-            keyword_scores.append(kw_score)
-        else:
-            kw_score = 1.0
-
-        details.append(
-            {
-                "id": case["id"],
-                "query": case["query"],
-                "latency_seconds": round(elapsed, 3),
-                "sources_count": len(result.get("sources", [])),
-                "source_expectation_ok": source_ok,
-                "keyword_recall": round(kw_score, 4),
-            }
-        )
-
-    total = max(len(cases), 1)
-    mean_latency = sum(latencies) / total if latencies else 0.0
-    mean_kw = sum(keyword_scores) / len(keyword_scores) if keyword_scores else 1.0
-    return {
-        "live_mean_latency_seconds": round(mean_latency, 4),
-        "live_source_routing_accuracy": round(source_matches / total, 4),
-        "live_keyword_recall": round(mean_kw, 4),
-        "total": len(cases),
-        "details": details,
-    }
-
-
-def log_to_mlflow(
-    report: dict[str, Any],
-    report_path: Path,
-    experiment_name: str,
-    tracking_uri: str,
-) -> dict[str, Any]:
-    os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
-    if tracking_uri.startswith("file:"):
-        os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
-
-    try:
-        import mlflow
-    except ImportError:
-        return {
-            "logged": False,
-            "reason": "mlflow paketi yüklü değil (kurmak için: uv pip install mlflow-skinny)",
-        }
-
-    mlflow.set_tracking_uri(tracking_uri)
-    mlflow.set_experiment(experiment_name)
-
-    with mlflow.start_run(run_name=f"eval-{datetime.now().strftime('%Y%m%d-%H%M%S')}") as run:
-        mlflow.log_params(report["config"])
-        mlflow.log_metrics(report["summary_metrics"])
-        if report_path.exists():
-            mlflow.log_artifact(str(report_path))
-        return {
-            "logged": True,
-            "run_id": run.info.run_id,
-            "experiment": experiment_name,
-            "tracking_uri": tracking_uri,
-        }
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Personal RAG Assistant Değerlendirme Koşucusu")
     parser.add_argument(
@@ -232,26 +143,6 @@ def main() -> int:
         type=Path,
         default=BACKEND_DIR / "evaluation" / "dataset.json",
         help="Değerlendirme JSON veri seti yolu",
-    )
-    parser.add_argument(
-        "--live",
-        action="store_true",
-        help="Canlı Ollama + ChromaDB RAG hattını da değerlendir",
-    )
-    parser.add_argument(
-        "--experiment",
-        default="personal-rag-assistant-eval",
-        help="MLflow deney adı",
-    )
-    parser.add_argument(
-        "--tracking-uri",
-        default=(BACKEND_DIR / "mlruns").resolve().as_uri(),
-        help="MLflow tracking URI (varsayılan: backend/mlruns)",
-    )
-    parser.add_argument(
-        "--no-mlflow",
-        action="store_true",
-        help="MLflow kaydını atla",
     )
     parser.add_argument(
         "--output",
@@ -281,13 +172,6 @@ def main() -> int:
         "planner": planner_res,
     }
 
-    if args.live:
-        live_res = evaluate_live_rag(dataset.get("live_rag_cases", []))
-        sections["live_rag"] = live_res
-        summary_metrics["live_mean_latency_seconds"] = live_res["live_mean_latency_seconds"]
-        summary_metrics["live_source_routing_accuracy"] = live_res["live_source_routing_accuracy"]
-        summary_metrics["live_keyword_recall"] = live_res["live_keyword_recall"]
-
     overall_offline = round(
         (
             summary_metrics["routing_small_talk_accuracy"]
@@ -304,7 +188,6 @@ def main() -> int:
     report: dict[str, Any] = {
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "dataset": str(args.dataset),
-        "live_mode": args.live,
         "config": {
             "llm_model": settings.LLM_MODEL,
             "embedding_model": settings.EMBEDDING_MODEL,
@@ -322,15 +205,10 @@ def main() -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    mlflow_status: dict[str, Any] = {"logged": False, "reason": "skipped"}
-    if not args.no_mlflow:
-        mlflow_status = log_to_mlflow(report, args.output, args.experiment, args.tracking_uri)
-
     print("=== Personal RAG Assistant Evaluation Summary ===")
     for k, v in summary_metrics.items():
         print(f"  {k}: {v}")
     print(f"  report_saved: {args.output}")
-    print(f"  mlflow: {mlflow_status}")
 
     return 0 if overall_offline >= 0.95 else 1
 

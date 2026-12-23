@@ -55,26 +55,46 @@
     {
       "id": "priv-01",
       "text": "TC Kimlik No: 10000000146 ve şifre: superSecret123",
-      "must_contain": ["[TCKN-GİZLENDİ]", "[GİZLİ-BİLGİ]"],
-      "must_not_contain": ["10000000146", "superSecret123"]
+      "must_contain": [
+        "[TCKN-GİZLENDİ]",
+        "[GİZLİ-BİLGİ]"
+      ],
+      "must_not_contain": [
+        "10000000146",
+        "superSecret123"
+      ]
     },
     {
       "id": "priv-02",
       "text": "IBAN: TR330006100519786457841326 hesaba gönderin",
-      "must_contain": ["[IBAN-GİZLENDİ]"],
-      "must_not_contain": ["TR330006100519786457841326"]
+      "must_contain": [
+        "[IBAN-GİZLENDİ]"
+      ],
+      "must_not_contain": [
+        "TR330006100519786457841326"
+      ]
     },
     {
       "id": "priv-03",
       "text": "Anahtar: sk-abc1234567890123456789012345 burada",
-      "must_contain": ["[API-ANAHTARI-GİZLENDİ]"],
-      "must_not_contain": ["sk-abc1234567890123456789012345"]
+      "must_contain": [
+        "[API-ANAHTARI-GİZLENDİ]"
+      ],
+      "must_not_contain": [
+        "sk-abc1234567890123456789012345"
+      ]
     },
     {
       "id": "priv-04",
       "text": "2026 yılı Q2 toplantısında 150000 TL hedef belirlendi.",
-      "must_contain": ["2026", "150000"],
-      "must_not_contain": ["GİZLENDİ", "GİZLİ"]
+      "must_contain": [
+        "2026",
+        "150000"
+      ],
+      "must_not_contain": [
+        "GİZLENDİ",
+        "GİZLİ"
+      ]
     }
   ],
   "planner_cases": [
@@ -105,20 +125,6 @@
       "expected_handled": false,
       "expected_updated": false,
       "expected_scope": null
-    }
-  ],
-  "live_rag_cases": [
-    {
-      "id": "rag-01",
-      "query": "merhaba",
-      "expect_sources": false,
-      "expected_keywords": []
-    },
-    {
-      "id": "rag-02",
-      "query": "belgelerimde hangi ders notları veya projeler var?",
-      "expect_sources": true,
-      "expected_keywords": []
     }
   ]
 }

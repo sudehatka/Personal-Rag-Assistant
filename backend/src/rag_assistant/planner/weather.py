@@ -646,6 +646,18 @@ def format_weather_reply(w: WeatherResponse, query: str | None = None) -> str:
     return "\n".join(lines)
 
 
+def _precipitation_answer(reply: str, kind: str) -> str:
+    """ "Kar yağışı var mı?" sorusuna önce doğrudan evet/hayır yanıtı verir."""
+    text = reply.lower()
+    present = bool(
+        re.search(
+            r"(?<!\w)kar(?:lı|\s+yağış|\s+atış)|kar yağ" if kind == "kar" else r"yağmur", text
+        )
+    )
+    name = "kar yağışı" if kind == "kar" else "yağmur"
+    return f"Evet, tahminde {name} görünüyor." if present else f"Hayır, tahminde {name} görünmüyor."
+
+
 def weather_chat_summary(query: str | None = None, city: str | None = None) -> str:
     """Sohbet sorusuna uygun (anlık, saatlik, günlük veya 7 günlük) hava durumu yanıtı döner."""
     target_city = city or _extract_city_from_query(query)
@@ -654,4 +666,8 @@ def weather_chat_summary(query: str | None = None, city: str | None = None) -> s
     except ValueError:
         # Mesajda yakalanan kelime gerçek şehir değilse kayıtlı şehre dön
         w = get_weather(None)
-    return format_weather_reply(w, query=query)
+    reply = format_weather_reply(w, query=query)
+    asked = re.search(r"(?<!\w)(kar|yağmur)(?!\w)", (query or "").lower())
+    if asked:
+        reply = f"{_precipitation_answer(reply, asked.group(1))}\n\n{reply}"
+    return reply

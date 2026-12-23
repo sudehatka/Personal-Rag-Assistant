@@ -1,20 +1,20 @@
-"""Sistem saglik kontrolu (/api/health) ve Prometheus metrikleri (/metrics)."""
+"""Sistem saglik kontrolu (/api/health)."""
 
 from __future__ import annotations
 
 import logging
 
 import httpx
-from fastapi import APIRouter, Response
+from fastapi import APIRouter
 from fastapi.concurrency import run_in_threadpool
 
-from rag_assistant.core.metrics import INDEXED_CHUNKS_GAUGE, render_prometheus_metrics
+from rag_assistant.core.activity import search_ready
 from rag_assistant.core.settings import settings
 from rag_assistant.rag.vector_store import get_vector_store_manager
 from rag_assistant.schemas import HealthResponse, OllamaHealthStatus
 
 logger = logging.getLogger(__name__)
-router = APIRouter(tags=["Health & Metrics"])
+router = APIRouter(tags=["Health"])
 
 
 def _is_model_installed(target_model: str, installed_models: list[str]) -> bool:
@@ -68,7 +68,6 @@ async def health_check() -> HealthResponse:
     try:
         manager = get_vector_store_manager()
         indexed_chunks = await run_in_threadpool(manager.count_chunks)
-        INDEXED_CHUNKS_GAUGE.set(indexed_chunks)
         vector_store_ready = True
     except Exception as exc:
         logger.exception("ChromaDB saglik kontrolu hatasi: %s", exc)
@@ -86,10 +85,5 @@ async def health_check() -> HealthResponse:
         ollama=ollama_status,
         vector_store_ready=vector_store_ready,
         indexed_chunks=indexed_chunks,
+        search_ready=search_ready.is_set(),
     )
-
-
-@router.get("/metrics", include_in_schema=False)
-async def prometheus_metrics() -> Response:
-    payload, content_type = render_prometheus_metrics()
-    return Response(content=payload, media_type=content_type)

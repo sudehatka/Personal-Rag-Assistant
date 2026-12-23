@@ -126,8 +126,8 @@ _TIME_RANGE_RE = re.compile(
     re.IGNORECASE,
 )
 _SINGLE_TIME_RE = re.compile(
-    r"(?:saat\s+)(?<!\d)([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?:\s*['’]?(?:da|de|ta|te|a|e|dan|den))?(?!\d)"
-    r"|(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?:\s*['’]?(?:da|de|ta|te|a|e))?(?!\d)",
+    r"(?:saat(?:i|ini)?\s+)(?<!\d)([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?:\s*['’]?(?:da|de|ta|te|ya|ye|a|e|dan|den)(?!\w))?(?!\d)"
+    r"|(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?:\s*['’]?(?:da|de|ta|te|ya|ye|a|e)(?!\w))?(?!\d)",
     re.IGNORECASE,
 )
 _COLOR_RULES: list[tuple[EventColor, re.Pattern[str]]] = [
@@ -593,7 +593,9 @@ _WEEKDAY_PATTERNS = [
     (4, r"cuma(?!rtesi)\w*"),
     (6, r"pazar(?!tesi)\w*"),
 ]
-_MONTH_RE = "|".join(MONTHS_TR)
+# Ünsüz yumuşaması: "6 aralığa", "3 ocağa" da ay adıdır
+_SOFTENED_MONTHS = {"aralığ": "aralık", "ocağ": "ocak"}
+_MONTH_RE = "|".join([*MONTHS_TR, *_SOFTENED_MONTHS])
 _NEXT_WEEK_WORDS = r"(?:haftaya|gelecek hafta|önümüzdeki hafta|haftaya ait)"
 
 
@@ -629,7 +631,7 @@ def parse_when(norm: str, today: date) -> WhenMatch | None:
     # 1) "12 aralık [2026]"
     m = re.search(rf"(?<!\d)(\d{{1,2}})\s*({_MONTH_RE})\w*(?:\s+(\d{{4}}))?", norm)
     if m:
-        month = MONTHS_TR.index(m.group(2)) + 1
+        month = MONTHS_TR.index(_SOFTENED_MONTHS.get(m.group(2), m.group(2))) + 1
         year = int(m.group(3)) if m.group(3) else today.year
         d = _safe_date(year, month, int(m.group(1)))
         if d:
@@ -721,6 +723,16 @@ _WEATHER = re.compile(
     r"|(?:yağmur|kar)\s+yağacak\s+mı|şemsiye\s+alayım\s+mı"
     r"|dışarısı\s+kaç\s+derece|kaç\s+derece(?:\s+olacak)?"
     r"|gün\s*(?:doğumu|batımı)\s+kaçta|uv\s+indeksi"
+    r"|(?<!\w)(?:kar|yağmur|dolu)\s+(?:yağışı|yağar|yağıyor|yağacak|var|bekleniyor)|yağış\s+(?:var|bekleniyor|olacak)"
+    r"|(?<!\w)hava\s+(?:kaç|soğuk|sıcak|yağmurlu|karlı)"
+)
+_EDIT = re.compile(r"(?<!\w)(?:düzelt|değiştir|güncelle|ertele|taşı)\w*")
+_DELETE = re.compile(
+    r"(?<!\w)(?:sil|kaldır|çıkar|iptal\s+et)(?:er\s+misin|ir\s+misin|in|iver)?\s*[.!?]*$"
+)
+_QUESTION = re.compile(r"\?|(?<!\w)(?:m[ıiuü]|ne|neler|nedir|hangi|kim|kaç|nerede|nasıl)(?!\w)")
+_NOT_PLANNER = re.compile(
+    r"e-?posta|(?<!\w)mail|gmail|outlook|drive|masaüstü|belge|dosya|rapor(?:u|da|um)|pdf|metn|cevab"
 )
 
 _PERIOD_WORDS = re.compile(
@@ -764,6 +776,8 @@ _VIEW_TITLES = {
 
 
 def _is_list_intent(norm: str) -> bool:
+    if re.search(r"(?:akademik|sınav)\s+takvim|takvim\w*\s+göre", norm):
+        return False  # kişisel takvim değil, belgede aranacak bir takvim
     if _NE_YAPACAGIM.search(norm):
         return True
     if _NE_VAR.search(norm) and _PERIOD_WORDS.search(norm):
@@ -774,7 +788,8 @@ def _is_list_intent(norm: str) -> bool:
 
 
 _NOISE_RE = re.compile(
-    r"yapılacaklar?\s+listem\w*|yapılacaklara|yapılacaklar\s+listesine|yapılacak\s+listesine|"
+    r"(?:diye|olarak)?\s*(?<!\w)(?:bir\s+)?not(?:u|umu)?(?=\s+(?:ekle|al|düş|et|yaz))|(?<!\w)olarak(?!\w)|(?<!\w)diye(?:\s+not)?(?!\w)|"
+    r"(?<!\w)takv\w*|yapılacaklar?\s+listem\w*|yapılacaklara|yapılacaklar\s+listesine|yapılacak\s+listesine|"
     r"görev\s+olarak|etkinlik\s+olarak|takvim\w*|listeme|listeye|"
     r"(?<!\w)(?:tarihine|tarihinde|tarihli|gününe|gününde|saatine|saatinde|için)(?!\w)|"
     r"(?<!\w)ekle\w*|ekler misin|ekleyebilir misin|not al\w*|not et\w*|kaydet\w*|hatırlat\w*|"
@@ -873,6 +888,110 @@ def _try_complete(raw: str) -> PlannerReply | None:
     )
 
 
+def _tasks_mentioned(norm: str, today: date) -> tuple[list[dict[str, Any]], WhenMatch | None]:
+    """Mesajda tarihi veya adı geçen bekleyen kayıtları bulur."""
+    _, _, without_time = extract_time_range(norm)
+    when = parse_when(without_time, today)
+    rest = without_time
+    pool = [t for t in get_store().all() if not t["done"]]
+    if when:
+        rest = without_time[: when.span[0]] + " " + without_time[when.span[1] :]
+        on_day = [
+            t
+            for t in pool
+            if t["scope"] == when.scope
+            and t["date"] == anchor_for(when.scope, when.day).isoformat()
+        ]
+        pool = on_day or pool
+    spoken = set(_significant_tokens(rest))
+    scored = []
+    for task in pool:
+        tokens = _significant_tokens(task["title"])
+        score = sum(tok in spoken for tok in tokens) / len(tokens) if tokens else 0.0
+        scored.append((score, task))
+    best = max((s for s, _ in scored), default=0.0)
+    if best >= 0.5:
+        return [t for s, t in scored if s == best], when
+    return (
+        pool if when and len(pool) == 1 and pool[0]["date"] == when.day.isoformat() else []
+    ), when
+
+
+def _describe(task: dict[str, Any], today: date) -> str:
+    when_text = describe_target(task["scope"], date.fromisoformat(task["date"]), today)
+    clock = f" · 🕒 {task['start_time']}–{task['end_time']}" if task.get("start_time") else ""
+    return f"📅 {when_text}{clock}"
+
+
+def _ask_which(tasks: list[dict[str, Any]], today: date) -> PlannerReply:
+    lines = [f"- **{t['title']}** · {_describe(t, today)}" for t in tasks[:8]]
+    return PlannerReply(
+        "Birden fazla kayıt buldum, hangisini kastettiğini tarihiyle yazar mısın?\n\n"
+        + "\n".join(lines)
+    )
+
+
+def _try_edit_or_delete(text: str, today: date) -> PlannerReply | None:
+    """ "6 aralıktaki notu X olarak düzelt" ve "X'i takvimden sil" komutları."""
+    norm = tr_lower(text)
+    deleting = bool(_DELETE.search(norm))
+    if (not deleting and not _EDIT.search(norm)) or _NOT_PLANNER.search(norm):
+        return None
+    matches, when = _tasks_mentioned(norm, today)
+    mentions_calendar = bool(re.search(r"takvim|etkinlik|görev|plan|(?<!\w)not", norm))
+    if not matches:
+        if when or mentions_calendar:
+            return PlannerReply(
+                "Takviminde buna uyan bir kayıt bulamadım, hiçbir şeyi değiştirmedim."
+            )
+        return None
+    # Aynı kayıt birden çok kez eklenmişse (başlık ve gün aynı) tek kayıt say
+    distinct = {(tr_lower(t["title"]), t["date"], t["start_time"]) for t in matches}
+    if len(distinct) > 1:
+        return _ask_which(matches, today)
+
+    if deleting:
+        for task in matches:
+            get_store().delete(task["id"])
+        return PlannerReply(
+            f"🗑️ Takvimden silindi: **{matches[0]['title']}**\n\n{_describe(matches[0], today)}",
+            updated=True,
+        )
+
+    task = matches[0]
+    fields: dict[str, Any] = {}
+    start_time, end_time, without_time = extract_time_range(norm)
+    if start_time:
+        fields.update(start_time=start_time, end_time=end_time)
+    found = parse_when(without_time, today)
+    rest = without_time
+    if found:
+        rest = without_time[: found.span[0]] + " " + without_time[found.span[1] :]
+        new_day = anchor_for(found.scope, found.day).isoformat()
+        if new_day != task["date"]:
+            fields.update(date=new_day, scope=found.scope)
+    renamed = re.search(
+        r"^(?:\W|(?:taki|teki|daki|deki|ki)(?!\w)|\w*(?:not|kay[ıi]t|kayd|etkinli|görev)\w*)*(.+?)\s+(?:olarak|diye)\s+\w*\s*(?:düzelt|değiştir|güncelle)",
+        rest,
+    )
+    if renamed and not fields:
+        title = extract_title(renamed.group(1))
+        if title:
+            fields["title"] = title
+    if not fields:
+        return PlannerReply(
+            f"**{task['title']}** kaydını buldum ama neyi değiştireceğimi anlayamadım. "
+            "Örneğin: _“6 aralıktaki notu çamaşır günü olarak düzelt”_"
+        )
+    updated = get_store().update(task["id"], **fields)
+    if not updated:
+        return None
+    return PlannerReply(
+        f"✏️ Takvim kaydı güncellendi: **{updated['title']}**\n\n{_describe(updated, today)}",
+        updated=True,
+    )
+
+
 def handle_planner_message(raw: str, today: date | None = None) -> PlannerReply | None:
     """Mesaj bir planlayıcı komutuysa yanıtı döner; değilse None (normal RAG sohbetine devam)."""
     text = (raw or "").strip()
@@ -881,7 +1000,7 @@ def handle_planner_message(raw: str, today: date | None = None) -> PlannerReply 
     today = today or date.today()
     norm = tr_lower(text)
 
-    if _WEATHER.search(norm):
+    if _WEATHER.search(norm) and not _NOT_PLANNER.search(norm):
         from rag_assistant.planner.weather import weather_chat_summary
 
         try:
@@ -905,11 +1024,22 @@ def handle_planner_message(raw: str, today: date | None = None) -> PlannerReply 
     if complete:
         return complete
 
+    changed = _try_edit_or_delete(text, today)
+    if changed:
+        return changed
+
     explicit = bool(_EXPLICIT_ADD.search(norm))
     implicit = bool(_IMPLICIT_ADD.search(norm)) and "?" not in norm
     if implicit and not explicit and not _PERIOD_WORDS.search(norm) and not parse_when(norm, today):
         # Tarih belirtilmeyen "…yapacağım" cümleleri belge sorusu olabilir; yalnızca açıkça kısa ifadeleri al
         implicit = len(norm.split()) <= 8
+
+    # "bugüne kahvaltı yap saat 12:00 de": gün ve saat verilen kısa buyruk da bir ekleme komutudur
+    if not explicit and not implicit and len(norm.split()) <= 10 and not _QUESTION.search(norm):
+        clock, _, without_clock = extract_time_range(norm)
+        implicit = bool(clock and parse_when(without_clock, today)) and not _NOT_PLANNER.search(
+            norm
+        )
 
     if explicit or implicit:
         title, scope, day, _, start_time, end_time = parse_add_with_time(text, today)

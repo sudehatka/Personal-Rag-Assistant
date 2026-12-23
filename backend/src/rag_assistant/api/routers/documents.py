@@ -8,6 +8,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, sta
 from fastapi.concurrency import run_in_threadpool
 
 from rag_assistant.core.settings import settings
+from rag_assistant.rag.text_utils import clean_for_reading, display_title
 from rag_assistant.rag.vector_store import get_vector_store_manager
 from rag_assistant.schemas import (
     SourceCategoryUpdateRequest,
@@ -69,6 +70,8 @@ async def get_source_content(content_hash: str) -> SourceContentResponse:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Belge veya e-posta bulunamadı."
         )
+    data["filename"] = display_title(data["filename"], data["source_type"])
+    data["content"] = clean_for_reading(data["content"])
     return SourceContentResponse(**data)
 
 

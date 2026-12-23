@@ -111,7 +111,8 @@ async def test_all_three_paths_return_same_answer_and_sources() -> None:
     sync_events = list(engine.stream_answer(request))
     async_events = await _collect_async(engine, request)
 
-    assert response.answer == FULL_TEXT
+    # Kaynakça denetimi, cevabı destekleyen belgenin numarasını cümleye ekler
+    assert response.answer == "Kargonuz yarın gelecek [1]."
     assert _tokens(sync_events) == FULL_TEXT
     assert _tokens(async_events) == FULL_TEXT
 
@@ -121,6 +122,11 @@ async def test_all_three_paths_return_same_answer_and_sources() -> None:
         assert meta["retrieved_chunks"] == response.retrieved_chunks == 1
         assert meta["filters_applied"] == response.filters_applied
         assert meta["sources"] == [s.model_dump() for s in response.sources]
+        assert events[-2] == {
+            "type": "final",
+            "content": response.answer,
+            "sources": [s.model_dump() for s in response.sources],
+        }
         assert events[-1] == {"type": "done"}
 
 

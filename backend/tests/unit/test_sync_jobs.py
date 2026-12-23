@@ -18,7 +18,7 @@ class _FakeChromaCollection:
         self.rows: list[tuple[str, str, dict[str, Any]]] = []
         self.get_calls = 0
 
-    def get(self, *, where: dict[str, Any] | None = None, include=None, limit=None):
+    def get(self, *, where: dict[str, Any] | None = None, include=None, limit=None, offset=0):
         self.get_calls += 1
         matched = []
         for rid, text, meta in self.rows:
@@ -58,6 +58,9 @@ class _FakeChromaStore:
 
 def _make_fake_manager(tmp_path) -> tuple[VectorStoreManager, _FakeChromaStore]:
     mgr = VectorStoreManager.__new__(VectorStoreManager)
+    mgr._corpus = {}
+    mgr._corpus_loaded_version = -1
+    mgr._corpus_lock = threading.Lock()
     mgr._settings = VectorStoreManager.__init__.__defaults__[0]  # type: ignore[misc]
     from langchain_text_splitters import RecursiveCharacterTextSplitter
 

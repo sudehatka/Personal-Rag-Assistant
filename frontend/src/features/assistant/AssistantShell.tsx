@@ -17,6 +17,7 @@ import {
   fetchSources,
   renameChatSessionApi,
   saveChatSessionApi,
+  sendFeedback,
   streamChatQuery,
   syncDesktopFolder,
   updateSourceCategory,
@@ -27,6 +28,7 @@ import {
   ALLOWED_EXTENSIONS,
   LINKEDIN_ALLOWED_EXTENSIONS,
   type ChatMessage,
+  type FeedbackRating,
   type DesktopStatusResponse,
   type DesktopSyncResponse,
   type GoogleDisconnectRequest,
@@ -586,7 +588,7 @@ export function AssistantShell() {
       const historyPayload = messages
         .filter((m) => !m.isError && m.content.trim().length > 0)
         .slice(-6)
-        .map((m) => ({ role: m.role, content: m.content }));
+        .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
 
       let targetSessionId = activeSessionId;
       if (!targetSessionId) {
@@ -697,6 +699,10 @@ export function AssistantShell() {
                 setPlannerRefreshKey((k) => k + 1);
               }
             },
+            onFinal: (content, sources) => {
+              accumulated = content;
+              pendingMeta = { ...pendingMeta, sources };
+            },
             onToken: (token) => {
               if (finished) return;
               accumulated += token;
@@ -751,6 +757,37 @@ export function AssistantShell() {
     [activeSessionId, messages, pushToast, selectedCategory, selectedSourceType]
   );
 
+  const handleFeedback = useCallback(
+    async (messageId: string, rating: FeedbackRating) => {
+      const index = messages.findIndex((m) => m.id === messageId);
+      if (index < 0) return;
+      const answer = messages[index];
+      const question = messages
+        .slice(0, index)
+        .reverse()
+        .find((m) => m.role === "user");
+      try {
+        await sendFeedback({
+          rating,
+          question: question?.content ?? "",
+          answer: answer.content,
+          sources: (answer.sources ?? []).map((s) => s.title ?? s.filename),
+        });
+        setSessions((prev) =>
+          prev.map((s) => ({
+            ...s,
+            messages: s.messages.map((m) =>
+              m.id === messageId ? { ...m, feedback: rating } : m
+            ),
+          }))
+        );
+      } catch {
+        pushToast({ variant: "error", title: "Geri bildirim kaydedilemedi" });
+      }
+    },
+    [messages, pushToast]
+  );
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#09090B] text-zinc-100">
       <TopStatusBar
@@ -794,6 +831,7 @@ export function AssistantShell() {
           onSelectCategory={setSelectedCategory}
           onSelectSourceType={setSelectedSourceType}
           onSendMessage={handleSendMessage}
+          onFeedback={handleFeedback}
           onUploadFiles={handleUploadFiles}
           onAddTodoFromMessage={handleAddTodoFromMessage}
           onClearChat={handleClearChat}

@@ -9,6 +9,8 @@ from typing import Any
 
 from langchain_core.documents import Document
 
+from rag_assistant.rag.text_utils import fold, stem, stem_variants, tr_lower
+
 _TOKEN_RE = re.compile(r"[a-z0-9çğıöşü]+", re.IGNORECASE)
 
 _TR_STOPWORDS: frozenset[str] = frozenset(
@@ -79,12 +81,42 @@ _TR_STOPWORDS: frozenset[str] = frozenset(
         "göster",
         "dök",
         "önüme",
+        "hangi",
+        "hangisi",
+        "kim",
+        "kimden",
+        "kaç",
+        "nerede",
+        "zaman",
+        "içinde",
+        "yazıyor",
+        "geçen",
+        "konusunda",
+        "konulu",
+        "listele",
+        "söyle",
+        "aç",
+        "oku",
+        "getir",
+        "bul",
+        "diye",
+        "maili",
+        "mailim",
+        "mailimi",
+        "maillerimi",
+        "belgeyi",
+        "belgem",
+        "belgemi",
+        "dosyayı",
+        "dosyam",
+        "dosyamı",
+        "masaüstünde",
+        "masaüstündeki",
+        "masaüstümdeki",
+        "masaüstü",
+        "drive",
     }
 )
-
-
-def tr_lower(text: str) -> str:
-    return text.replace("İ", "i").replace("I", "ı").lower()
 
 
 def tokenize(
@@ -116,7 +148,14 @@ def doc_identity(doc: Document) -> str:
 class BM25Index:
     """Bellek ici hizli Okapi BM25 indeksi (ek bagimlilik gerektirmez)."""
 
-    def __init__(self, documents: list[Document], *, k1: float = 1.5, b: float = 0.75) -> None:
+    def __init__(
+        self,
+        documents: list[Document],
+        *,
+        k1: float = 1.5,
+        b: float = 0.75,
+        token_cache: dict[str, Counter[str]] | None = None,
+    ) -> None:
         self._docs = documents
         self._k1 = k1
         self._b = b
@@ -127,13 +166,14 @@ class BM25Index:
         df: Counter[str] = Counter()
         total_len = 0
         for doc in documents:
-            meta = doc.metadata or {}
-            # Dosya/konu adi ve gondereni 2x agirlikla indeksle (ozel isim eslesmeleri icin)
-            header = f"{meta.get('filename', '')} {meta.get('sender', '')}"
-            tokens = tokenize(f"{header} {header} {doc.page_content}", drop_stopwords=False)
-            tf = Counter(tokens)
+            key = doc_identity(doc)
+            tf = token_cache.get(key) if token_cache is not None else None
+            if tf is None:
+                tf = self._count_terms(doc)
+                if token_cache is not None:
+                    token_cache[key] = tf
             self._doc_freqs.append(tf)
-            dlen = len(tokens)
+            dlen = tf.total()
             self._doc_lens.append(dlen)
             total_len += dlen
             for term in tf:
@@ -144,6 +184,15 @@ class BM25Index:
         for term, freq in df.items():
             self._idf[term] = math.log(1.0 + (n_docs - freq + 0.5) / (freq + 0.5))
 
+    @staticmethod
+    def _count_terms(doc: Document) -> Counter[str]:
+        meta = doc.metadata or {}
+        # Dosya/konu adi ve gondereni 2x agirlikla indeksle (ozel isim eslesmeleri icin).
+        # Kelimeler kok bicimiyle tutulur: "faturalarim" sorusu "fatura" gecen belgeyi bulur.
+        header = f"{meta.get('filename', '')} {meta.get('sender', '')}"
+        tokens = tokenize(f"{header} {header} {doc.page_content}", drop_stopwords=False)
+        return Counter(stem(fold(t)) for t in tokens)
+
     def search(self, query: str, *, k: int = 10) -> list[tuple[Document, float]]:
         if not self._docs:
             return []
@@ -151,15 +200,17 @@ class BM25Index:
         if not q_tokens:
             return []
 
+        q_terms = list(dict.fromkeys(stem_variants(fold(t)) for t in q_tokens))
         scored: list[tuple[Document, float]] = []
         for idx, doc in enumerate(self._docs):
             tf = self._doc_freqs[idx]
             dlen = self._doc_lens[idx]
             score = 0.0
-            for term in q_tokens:
-                freq = tf.get(term, 0)
-                if freq <= 0:
+            for variants in q_terms:
+                term = next((v for v in variants if v in tf), None)
+                if term is None:
                     continue
+                freq = tf[term]
                 idf = self._idf.get(term, 0.0)
                 denom = freq + self._k1 * (1.0 - self._b + self._b * (dlen / self._avgdl))
                 score += idf * ((freq * (self._k1 + 1.0)) / denom)

@@ -25,3 +25,4 @@ class HealthResponse(BaseModel):
     ollama: OllamaHealthStatus
     vector_store_ready: bool
     indexed_chunks: int
+    search_ready: bool = Field(default=False, description="Arama hatti isindi mi")

@@ -22,12 +22,9 @@ backend/.venv/
 .coverage
 htmlcov/
 
-# MLflow / Evaluation / Docs build
+# Evaluation / Docs build (mlruns: eski yerel kayıtlar)
 mlruns/
-mlflow.db
-backend/mlruns/
-backend/mlflow.db
-backend/evaluation/last_report.json
+backend/evaluation/last_*.json
 site/
 
 # Yerel kullanıcı verileri ve vektör veritabanı

@@ -1,4 +1,4 @@
-"""FastAPI uygulama fabrikasi (create_app), yasam dongusu, CORS ve metrik ara katmani."""
+"""FastAPI uygulama fabrikasi (create_app), yasam dongusu, CORS."""
 
 from __future__ import annotations
 
@@ -9,17 +9,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from rag_assistant.api.routers import ALL_API_ROUTERS
 from rag_assistant.connectors.desktop import get_desktop_watcher_service
+from rag_assistant.core.activity import search_ready
 from rag_assistant.core.logging import configure_logging
-from rag_assistant.core.metrics import (
-    HTTP_REQUEST_DURATION_SECONDS,
-    HTTP_REQUESTS_TOTAL,
-    render_prometheus_metrics,
-)
 from rag_assistant.core.settings import Settings, settings
 from rag_assistant.services.auto_sync import AutoSyncScheduler
 
@@ -60,6 +56,20 @@ def _prewarm_ollama_models(app_settings: Settings) -> None:
         logger.warning("Ollama ısıtma başarısız (Ollama çalışıyor mu? %s): %s", base, exc)
 
 
+def _prewarm_retrieval() -> None:
+    """Arama indeksini ve reranker modelini arka planda hazirlar (ilk soru beklemesin)."""
+    try:
+        from rag_assistant.rag.engine import get_rag_engine
+
+        started = time.perf_counter()
+        get_rag_engine().warm_up()
+        logger.info("Arama hatti hazir (%.1f sn).", time.perf_counter() - started)
+    except Exception:
+        logger.warning("Arama hatti onceden isitilamadi.", exc_info=True)
+    finally:
+        search_ready.set()
+
+
 def create_app(
     app_settings: Settings = settings, *, enable_background_tasks: bool = True
 ) -> FastAPI:
@@ -82,6 +92,10 @@ def create_app(
                 daemon=True,
                 name="ollama-prewarm",
             ).start()
+            if app_settings.PREWARM_ON_STARTUP:
+                threading.Thread(
+                    target=_prewarm_retrieval, daemon=True, name="retrieval-prewarm"
+                ).start()
             if desktop_service:
                 desktop_service.start_watcher()
             if auto_sync:
@@ -120,23 +134,6 @@ def create_app(
         allow_headers=["*"],
     )
 
-    @application.middleware("http")
-    async def prometheus_http_middleware(request: Request, call_next):
-        start = time.perf_counter()
-        response = await call_next(request)
-        duration = time.perf_counter() - start
-        route_path = getattr(request.scope.get("route"), "path", request.url.path)
-        HTTP_REQUESTS_TOTAL.labels(
-            method=request.method,
-            path=route_path,
-            status=str(response.status_code),
-        ).inc()
-        HTTP_REQUEST_DURATION_SECONDS.labels(
-            method=request.method,
-            path=route_path,
-        ).observe(duration)
-        return response
-
     for router in ALL_API_ROUTERS:
         application.include_router(router, prefix=app_settings.API_PREFIX)
 
@@ -147,13 +144,7 @@ def create_app(
             "version": app_settings.APP_VERSION,
             "docs": "/docs",
             "health": f"{app_settings.API_PREFIX}/health",
-            "metrics": "/metrics",
         }
-
-    @application.get("/metrics", include_in_schema=False)
-    async def metrics() -> Response:
-        payload, content_type = render_prometheus_metrics()
-        return Response(content=payload, media_type=content_type)
 
     return application
 

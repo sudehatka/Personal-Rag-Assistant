@@ -5,6 +5,8 @@ from rag_assistant.schemas.chat import (
     ChatRenameRequest,
     ChatRequest,
     ChatResponse,
+    FeedbackRequest,
+    FeedbackSummary,
     StoredChatMessage,
     StoredChatSession,
 )
@@ -65,6 +67,8 @@ __all__ = [
     "DesktopStatusResponse",
     "DesktopSyncRequest",
     "DesktopSyncResponse",
+    "FeedbackRequest",
+    "FeedbackSummary",
     "GmailSyncRequest",
     "GmailSyncResponse",
     "GoogleAuthStartRequest",

@@ -29,6 +29,9 @@ def configure_logging(level: str = "INFO") -> None:
     )
     root_logger = logging.getLogger()
     root_logger.setLevel(numeric_level)
+    # Bozuk font bilgisi olan PDF'ler binlerce satır uyarı üretir
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     privacy_filter = PrivacyLogFilter()
     for handler in root_logger.handlers:
         if not any(isinstance(f, PrivacyLogFilter) for f in handler.filters):

@@ -1,0 +1,389 @@
+{
+  "description": "Kurgusal belgelerden oluşan, elle etiketlenmiş arama ve cevap değerlendirme seti (kişisel veri içermez).",
+  "documents": [
+    {
+      "id": "m1",
+      "source_type": "gmail",
+      "title": "Nisan ayı elektrik faturanız",
+      "sender": "Örnek Enerji <fatura@ornek-enerji.example>",
+      "date": "2026-04-03",
+      "text": "Konu: Nisan ayı elektrik faturanız\nGönderen: Örnek Enerji <fatura@ornek-enerji.example>\nTarih: 2026-04-03\n\nİçerik:\nNisan dönemi elektrik faturanız hazır. Tutar 742,50 TL, son ödeme tarihi 18 Nisan 2026."
+    },
+    {
+      "id": "m2",
+      "source_type": "gmail",
+      "title": "Mart ayı elektrik faturanız",
+      "sender": "Örnek Enerji <fatura@ornek-enerji.example>",
+      "date": "2026-03-03",
+      "text": "Konu: Mart ayı elektrik faturanız\nGönderen: Örnek Enerji <fatura@ornek-enerji.example>\nTarih: 2026-03-03\n\nİçerik:\nMart dönemi elektrik faturanız hazır. Tutar 689,10 TL, son ödeme tarihi 18 Mart 2026."
+    },
+    {
+      "id": "m3",
+      "source_type": "gmail",
+      "title": "İnternet faturası",
+      "sender": "Örnek Net <bilgi@ornek-net.example>",
+      "date": "2026-04-05",
+      "text": "Konu: İnternet faturası\nGönderen: Örnek Net <bilgi@ornek-net.example>\nTarih: 2026-04-05\n\nİçerik:\nİnternet aboneliğinizin nisan faturası 389,90 TL. Son ödeme 20 Nisan 2026."
+    },
+    {
+      "id": "m4",
+      "source_type": "outlook",
+      "title": "Veri Yapıları ara sınav tarihi",
+      "sender": "Dr. Deniz Örnek <deniz@universite.example>",
+      "date": "2026-04-06",
+      "text": "Konu: Veri Yapıları ara sınav tarihi\nGönderen: Dr. Deniz Örnek <deniz@universite.example>\nTarih: 2026-04-06\n\nİçerik:\nVeri Yapıları ara sınavı 22 Nisan 2026 Çarşamba günü saat 10.00'da B-204 numaralı derslikte yapılacaktır. Hesap makinesi getirilmeyecektir."
+    },
+    {
+      "id": "m5",
+      "source_type": "outlook",
+      "title": "Sayısal Analiz ara sınavı",
+      "sender": "Dr. Ekin Örnek <ekin@universite.example>",
+      "date": "2026-04-07",
+      "text": "Konu: Sayısal Analiz ara sınavı\nGönderen: Dr. Ekin Örnek <ekin@universite.example>\nTarih: 2026-04-07\n\nİçerik:\nSayısal Analiz ara sınavı 24 Nisan 2026 saat 13.30'da A-101 salonunda. Bir sayfa formül kâğıdı serbesttir."
+    },
+    {
+      "id": "m6",
+      "source_type": "outlook",
+      "title": "Proje teslimi hakkında",
+      "sender": "Dr. Deniz Örnek <deniz@universite.example>",
+      "date": "2026-04-09",
+      "text": "Konu: Proje teslimi hakkında\nGönderen: Dr. Deniz Örnek <deniz@universite.example>\nTarih: 2026-04-09\n\nİçerik:\nDönem projesi raporları 5 Mayıs 2026 saat 23.59'a kadar sisteme yüklenmelidir. Geç teslimde her gün için 10 puan düşülür."
+    },
+    {
+      "id": "m7",
+      "source_type": "gmail",
+      "title": "Kargonuz yola çıktı",
+      "sender": "Örnek Kargo <takip@ornek-kargo.example>",
+      "date": "2026-04-10",
+      "text": "Konu: Kargonuz yola çıktı\nGönderen: Örnek Kargo <takip@ornek-kargo.example>\nTarih: 2026-04-10\n\nİçerik:\nKRG-48213 takip numaralı kulaklık siparişiniz dağıtıma çıktı. Tahmini teslimat 12 Nisan 2026."
+    },
+    {
+      "id": "m8",
+      "source_type": "gmail",
+      "title": "Uçuş rezervasyonunuz onaylandı",
+      "sender": "Örnek Hava <rezervasyon@ornek-hava.example>",
+      "date": "2026-04-11",
+      "text": "Konu: Uçuş rezervasyonunuz onaylandı\nGönderen: Örnek Hava <rezervasyon@ornek-hava.example>\nTarih: 2026-04-11\n\nİçerik:\nİzmir - Ankara uçuşunuz 1 Mayıs 2026 saat 07.45. Rezervasyon kodu QX7LMB, koltuk 14C."
+    },
+    {
+      "id": "m9",
+      "source_type": "gmail",
+      "title": "Staj başvurunuz",
+      "sender": "İK <ik@ornek-yazilim.example>",
+      "date": "2026-04-12",
+      "text": "Konu: Staj başvurunuz\nGönderen: İK <ik@ornek-yazilim.example>\nTarih: 2026-04-12\n\nİçerik:\nYaz stajı başvurunuz olumlu değerlendirildi. Çevrim içi görüşme 16 Nisan 2026 saat 15.00'te yapılacaktır."
+    },
+    {
+      "id": "m10",
+      "source_type": "outlook",
+      "title": "Kütüphane iade hatırlatması",
+      "sender": "Kütüphane <kutuphane@universite.example>",
+      "date": "2026-04-13",
+      "text": "Konu: Kütüphane iade hatırlatması\nGönderen: Kütüphane <kutuphane@universite.example>\nTarih: 2026-04-13\n\nİçerik:\nÖdünç aldığınız 'Algoritmalara Giriş' kitabının iade tarihi 19 Nisan 2026. Gecikme bedeli günlük 5 TL."
+    },
+    {
+      "id": "m11",
+      "source_type": "gmail",
+      "title": "Diş randevunuz",
+      "sender": "Örnek Diş Kliniği <randevu@ornek-dis.example>",
+      "date": "2026-04-13",
+      "text": "Konu: Diş randevunuz\nGönderen: Örnek Diş Kliniği <randevu@ornek-dis.example>\nTarih: 2026-04-13\n\nİçerik:\nDiş hekimi randevunuz 21 Nisan 2026 saat 17.30 olarak kaydedildi."
+    },
+    {
+      "id": "m12",
+      "source_type": "gmail",
+      "title": "Haftalık bülten",
+      "sender": "Teknoloji Bülteni <bulten@ornek.example>",
+      "date": "2026-04-14",
+      "text": "Konu: Haftalık bülten\nGönderen: Teknoloji Bülteni <bulten@ornek.example>\nTarih: 2026-04-14\n\nİçerik:\nBu hafta: yeni işlemciler, açık kaynak dil modelleri ve oyun haberleri."
+    },
+    {
+      "id": "d1",
+      "source_type": "desktop",
+      "title": "Yigin ve Kuyruk.pdf",
+      "sender": null,
+      "date": "2026-03-10",
+      "text": "Yığın (stack) son giren ilk çıkar ilkesiyle çalışan doğrusal bir veri yapısıdır. push eleman ekler, pop en üstteki elemanı çıkarır. Kuyruk (queue) ise ilk giren ilk çıkar ilkesini kullanır."
+    },
+    {
+      "id": "d2",
+      "source_type": "desktop",
+      "title": "Cizge Algoritmalari.pdf",
+      "sender": null,
+      "date": "2026-03-17",
+      "text": "Dijkstra algoritması negatif ağırlık içermeyen çizgelerde tek kaynaktan en kısa yolları bulur. Öncelik kuyruğu ile karmaşıklığı O((V+E) log V) olur. BFS ağırlıksız çizgelerde kullanılır."
+    },
+    {
+      "id": "d3",
+      "source_type": "desktop",
+      "title": "Siralama.pdf",
+      "sender": null,
+      "date": "2026-03-24",
+      "text": "Hızlı sıralama (quicksort) ortalama O(n log n), en kötü durumda O(n^2) sürede çalışır. Birleştirmeli sıralama (merge sort) her durumda O(n log n) sürer fakat ek bellek ister."
+    },
+    {
+      "id": "d4",
+      "source_type": "desktop",
+      "title": "Agac Yapilari.pdf",
+      "sender": null,
+      "date": "2026-03-31",
+      "text": "İkili arama ağacında sol alt ağaç kökten küçük, sağ alt ağaç kökten büyük değerleri tutar. AVL ağacı kendini dengeler; alt ağaç yükseklik farkı en fazla birdir."
+    },
+    {
+      "id": "d5",
+      "source_type": "google_drive",
+      "title": "Proje Raporu.docx",
+      "sender": null,
+      "date": "2026-04-08",
+      "text": "Akıllı sulama projesi toprak nemini ölçen algılayıcılarla su tüketimini yüzde 32 azaltmıştır. Sistem ESP32 kartı ve MQTT protokolü kullanır. Toplam bütçe 4.200 TL'dir."
+    },
+    {
+      "id": "d6",
+      "source_type": "google_drive",
+      "title": "Toplanti Notlari.docx",
+      "sender": null,
+      "date": "2026-04-02",
+      "text": "Proje toplantısında görevler paylaşıldı: Arda donanım, Ceren mobil uygulama, Mert sunum. Bir sonraki toplantı 15 Nisan'da."
+    },
+    {
+      "id": "d7",
+      "source_type": "google_drive",
+      "title": "Butce.xlsx",
+      "sender": null,
+      "date": "2026-04-01",
+      "text": "Aylık bütçe: kira 9.500 TL, market 4.000 TL, ulaşım 1.200 TL, eğlence 800 TL."
+    },
+    {
+      "id": "d8",
+      "source_type": "desktop",
+      "title": "Newton Raphson Notlari.docx",
+      "sender": null,
+      "date": "2026-04-04",
+      "text": "Newton-Raphson yöntemi x_{n+1} = x_n - f(x_n)/f'(x_n) formülüyle kök bulur. Türevin sıfıra yaklaştığı noktalarda yakınsamayabilir. İkiye bölme yöntemi daha yavaş ama güvenlidir."
+    },
+    {
+      "id": "d9",
+      "source_type": "desktop",
+      "title": "Kahve Tarifi.txt",
+      "sender": null,
+      "date": "2026-02-11",
+      "text": "Filtre kahve için 15 gram kahveye 250 ml su kullan. Su sıcaklığı 93 derece olmalı, demleme üç dakika sürer."
+    }
+  ],
+  "questions": [
+    {
+      "id": "q01",
+      "query": "Nisan ayı elektrik faturam ne kadar?",
+      "relevant": [
+        "m1"
+      ],
+      "expected": [
+        "742,50"
+      ]
+    },
+    {
+      "id": "q02",
+      "query": "Mart elektrik faturasının son ödeme tarihi ne?",
+      "relevant": [
+        "m2"
+      ],
+      "expected": [
+        "18 Mart"
+      ]
+    },
+    {
+      "id": "q03",
+      "query": "Nisan ayında ödemem gereken faturalar neler?",
+      "relevant": [
+        "m1",
+        "m3"
+      ],
+      "expected": [
+        "742,50",
+        "389,90"
+      ]
+    },
+    {
+      "id": "q04",
+      "query": "Veri yapıları sınavı hangi derslikte?",
+      "relevant": [
+        "m4"
+      ],
+      "expected": [
+        "B-204"
+      ]
+    },
+    {
+      "id": "q05",
+      "query": "Hangi sınavda formül kağıdı serbest?",
+      "relevant": [
+        "m5"
+      ],
+      "expected": [
+        "Sayısal"
+      ]
+    },
+    {
+      "id": "q06",
+      "query": "Ara sınavlarım ne zaman?",
+      "relevant": [
+        "m4",
+        "m5"
+      ],
+      "expected": [
+        "22 Nisan",
+        "24 Nisan"
+      ]
+    },
+    {
+      "id": "q07",
+      "query": "Proje raporunu geç verirsem ne olur?",
+      "relevant": [
+        "m6"
+      ],
+      "expected": [
+        "10"
+      ]
+    },
+    {
+      "id": "q08",
+      "query": "KRG-48213 numaralı kargo ne zaman gelecek?",
+      "relevant": [
+        "m7"
+      ],
+      "expected": [
+        "12 Nisan"
+      ]
+    },
+    {
+      "id": "q09",
+      "query": "Ankara uçağının rezervasyon kodu nedir?",
+      "relevant": [
+        "m8"
+      ],
+      "expected": [
+        "QX7LMB"
+      ]
+    },
+    {
+      "id": "q10",
+      "query": "Staj görüşmem saat kaçta?",
+      "relevant": [
+        "m9"
+      ],
+      "expected": [
+        "15.00"
+      ]
+    },
+    {
+      "id": "q11",
+      "query": "Kütüphaneye hangi kitabı geri götürmeliyim?",
+      "relevant": [
+        "m10"
+      ],
+      "expected": [
+        "Algoritmalara"
+      ]
+    },
+    {
+      "id": "q12",
+      "query": "Dişçiye ne zaman gideceğim?",
+      "relevant": [
+        "m11"
+      ],
+      "expected": [
+        "21 Nisan"
+      ]
+    },
+    {
+      "id": "q13",
+      "query": "Yığın veri yapısı hangi ilkeyle çalışır?",
+      "relevant": [
+        "d1"
+      ],
+      "expected": [
+        "son giren"
+      ]
+    },
+    {
+      "id": "q14",
+      "query": "Dijkstra negatif ağırlıklarda kullanılabilir mi?",
+      "relevant": [
+        "d2"
+      ],
+      "expected": [
+        "negatif"
+      ]
+    },
+    {
+      "id": "q15",
+      "query": "Quicksort en kötü durumda ne kadar sürer?",
+      "relevant": [
+        "d3"
+      ],
+      "expected": [
+        "n^2"
+      ]
+    },
+    {
+      "id": "q16",
+      "query": "Kendini dengeleyen ağaç hangisi?",
+      "relevant": [
+        "d4"
+      ],
+      "expected": [
+        "AVL"
+      ]
+    },
+    {
+      "id": "q17",
+      "query": "Akıllı sulama projesinde hangi kart kullanıldı?",
+      "relevant": [
+        "d5"
+      ],
+      "expected": [
+        "ESP32"
+      ]
+    },
+    {
+      "id": "q18",
+      "query": "Mobil uygulamayı kim yapacak?",
+      "relevant": [
+        "d6"
+      ],
+      "expected": [
+        "Ceren"
+      ]
+    },
+    {
+      "id": "q19",
+      "query": "Kira için ne kadar ayırdım?",
+      "relevant": [
+        "d7"
+      ],
+      "expected": [
+        "9.500"
+      ]
+    },
+    {
+      "id": "q20",
+      "query": "Türev sıfıra yaklaşınca hangi kök bulma yöntemi sorun çıkarır?",
+      "relevant": [
+        "d8"
+      ],
+      "expected": [
+        "Newton"
+      ]
+    },
+    {
+      "id": "q21",
+      "query": "Kahve suyu kaç derece olmalı?",
+      "relevant": [
+        "d9"
+      ],
+      "expected": [
+        "93"
+      ]
+    }
+  ]
+}

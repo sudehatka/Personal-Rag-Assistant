@@ -13,7 +13,6 @@ from rag_assistant.connectors.desktop import get_desktop_watcher_service
 from rag_assistant.connectors.gmail import GmailConnector, get_gmail_connector
 from rag_assistant.connectors.google_drive import GoogleDriveConnector, get_google_drive_connector
 from rag_assistant.connectors.outlook import OutlookConnector, get_outlook_connector
-from rag_assistant.core.metrics import DOCUMENTS_INGESTED_TOTAL, PII_REDACTIONS_TOTAL
 from rag_assistant.core.settings import Settings, settings
 from rag_assistant.rag.vector_store import get_vector_store_manager
 from rag_assistant.schemas import (
@@ -67,7 +66,7 @@ class SyncService:
         try:
             groups = [[doc] for doc in documents]
             indexed_count, total_chunks_added, duplicate_count = await run_in_threadpool(
-                manager.add_document_groups, groups, embed_batch_size=96
+                manager.add_document_groups, groups
             )
             redacted_items = sum(
                 1 for doc in documents if int(doc.metadata.get("redaction_count", 0)) > 0
@@ -82,13 +81,6 @@ class SyncService:
                     f"Hata: {exc}"
                 ),
             ) from exc
-
-        if indexed_count:
-            DOCUMENTS_INGESTED_TOTAL.labels(source_type="outlook", status="indexed").inc(
-                indexed_count
-            )
-        if redacted_items:
-            PII_REDACTIONS_TOTAL.labels(source_type="outlook").inc(redacted_items)
 
         if indexed_count == 0:
             msg = (
@@ -156,7 +148,7 @@ class SyncService:
         try:
             groups = [[doc] for doc in documents]
             indexed_count, total_chunks_added, duplicate_count = await run_in_threadpool(
-                manager.add_document_groups, groups, embed_batch_size=96
+                manager.add_document_groups, groups
             )
         except Exception as exc:
             logger.exception("Gmail indeksleme hatasi: %s", type(exc).__name__)
@@ -168,13 +160,6 @@ class SyncService:
                     f"Hata: {exc}"
                 ),
             ) from exc
-
-        if indexed_count:
-            DOCUMENTS_INGESTED_TOTAL.labels(source_type="gmail", status="indexed").inc(
-                indexed_count
-            )
-        if load_stats.redacted_items_count:
-            PII_REDACTIONS_TOTAL.labels(source_type="gmail").inc(load_stats.redacted_items_count)
 
         if indexed_count == 0:
             if load_stats.fetched_count == 0:
@@ -266,7 +251,6 @@ class SyncService:
             indexed_count, total_chunks_added, duplicate_count = await run_in_threadpool(
                 manager.add_document_groups,
                 list(grouped_by_hash.values()),
-                embed_batch_size=96,
             )
         except Exception as exc:
             logger.exception("Google Drive indeksleme hatasi: %s", type(exc).__name__)
@@ -278,15 +262,6 @@ class SyncService:
                     f"Hata: {exc}"
                 ),
             ) from exc
-
-        if indexed_count:
-            DOCUMENTS_INGESTED_TOTAL.labels(source_type="google_drive", status="indexed").inc(
-                indexed_count
-            )
-        if load_stats.redacted_items_count:
-            PII_REDACTIONS_TOTAL.labels(source_type="google_drive").inc(
-                load_stats.redacted_items_count
-            )
 
         if indexed_count == 0:
             msg = (
@@ -351,12 +326,6 @@ class SyncService:
                 detail=f"Masaüstü belgeleri indekslenemedi: {exc}",
             ) from exc
 
-        if result["indexed_count"]:
-            DOCUMENTS_INGESTED_TOTAL.labels(source_type="desktop", status="indexed").inc(
-                result["indexed_count"]
-            )
-        if result["redacted_items_count"]:
-            PII_REDACTIONS_TOTAL.labels(source_type="desktop").inc(result["redacted_items_count"])
         return DesktopSyncResponse(**result)
 
 

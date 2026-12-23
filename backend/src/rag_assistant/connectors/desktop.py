@@ -26,7 +26,7 @@ from watchfiles import Change, watch
 
 from rag_assistant.connectors.local import LocalFileConnector
 from rag_assistant.core.privacy import redact_sensitive_text
-from rag_assistant.core.settings import Settings, settings
+from rag_assistant.core.settings import BACKEND_DIR, Settings, settings
 from rag_assistant.rag.vector_store import get_vector_store_manager
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,24 @@ _IGNORED_DIR_NAMES = {
     "venv",
     ".next",
     "$recycle.bin",
+    # Derleme ciktilari: kullanici belgesi degil, arama sonuclarini kirletir
+    "bin",
+    "obj",
+    "dist",
+    "build",
+    "site-packages",
 }
+# Asistanin kendi kaynak klasoru (ve yedekleri) kullanici belgesi olarak indekslenmez
+_OWN_PROJECT_DIR = BACKEND_DIR.parent.name.lower()
+
+
+def _is_ignored_dir(name: str) -> bool:
+    lowered = name.lower()
+    return (
+        lowered in _IGNORED_DIR_NAMES
+        or lowered.endswith(".egg-info")
+        or lowered.startswith(_OWN_PROJECT_DIR)
+    )
 
 
 def detect_default_desktop_path() -> Path:
@@ -93,7 +110,7 @@ class DesktopWatcherService:
         self._sub_lock = threading.Lock()
 
         self._config: dict[str, Any] = self._load_config()
-        self._seen_files: dict[str, list[int]] = self._load_seen_files()
+        self._seen_files: dict[str, list[Any]] = self._load_seen_files()
         self._last_sync_at: str | None = None
         self._last_indexed_file: str | None = None
         self._last_error: str | None = None
@@ -150,17 +167,18 @@ class DesktopWatcherService:
     def _seen_files_path(self) -> Path:
         return self._settings.desktop_data_dir / "seen_files.json"
 
-    def _load_seen_files(self) -> dict[str, list[int]]:
+    def _load_seen_files(self) -> dict[str, list[Any]]:
         path = self._seen_files_path
         if not path.exists():
             return {}
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
+                # [mtime_ns, boyut, içerik özeti]; özeti olmayan eski kayıtlar yeniden taranır
                 return {
-                    str(k): [int(v[0]), int(v[1])]
+                    str(k): [int(v[0]), int(v[1]), str(v[2])]
                     for k, v in raw.items()
-                    if isinstance(v, list) and len(v) == 2
+                    if isinstance(v, list) and len(v) == 3
                 }
         except Exception:
             # Yalnızca önbellek: bozuksa boş başlamak güvenli (dosyalar yeniden taranır).
@@ -280,7 +298,7 @@ class DesktopWatcherService:
             return False
         if path.suffix.lower() not in self._settings.ALLOWED_EXTENSIONS:
             return False
-        return all(part.lower() not in _IGNORED_DIR_NAMES for part in path.parts[:-1])
+        return not any(_is_ignored_dir(part) for part in path.parts[:-1])
 
     def _iter_folder_files(self, folder: Path, recursive: bool) -> list[Path]:
         results: list[Path] = []
@@ -289,9 +307,7 @@ class DesktopWatcherService:
 
         if recursive:
             for root, dirs, files in os.walk(folder):
-                dirs[:] = [
-                    d for d in dirs if not d.startswith(".") and d.lower() not in _IGNORED_DIR_NAMES
-                ]
+                dirs[:] = [d for d in dirs if not d.startswith(".") and not _is_ignored_dir(d)]
                 root_path = Path(root)
                 for fname in files:
                     fpath = root_path / fname
@@ -333,8 +349,10 @@ class DesktopWatcherService:
         cache_key = str(file_path)
         sig = [int(stat.st_mtime_ns), int(stat.st_size)]
         with self._lock:
-            if self._seen_files.get(cache_key) == sig:
-                return "duplicate", 0, 0
+            previous = self._seen_files.get(cache_key)
+        if previous is not None and previous[:2] == sig:
+            # Boş özet: dosyada okunabilir metin yok (ör. taranmış PDF)
+            return ("duplicate" if previous[2] else "skipped"), 0, 0
 
         with self._lock:
             resolved_cat = (
@@ -353,8 +371,11 @@ class DesktopWatcherService:
         content_hash = DesktopFolderConnector.compute_sha256(raw_bytes)
         manager = get_vector_store_manager()
         if manager.has_content_hash(content_hash):
-            with self._lock:
-                self._seen_files[cache_key] = sig
+            manager.update_source_metadata(
+                content_hash,
+                {"file_path": str(file_path), "folder_name": file_path.parent.name},
+            )
+            self._remember_file(cache_key, sig, content_hash, previous)
             return "duplicate", 0, 0
 
         mtime_iso = datetime.fromtimestamp(stat.st_mtime, tz=UTC).isoformat()
@@ -367,10 +388,12 @@ class DesktopWatcherService:
                 upload_date=mtime_iso,
                 extra_metadata={
                     "folder_name": file_path.parent.name,
+                    "file_path": str(file_path),
                     "pii_redacted": use_redaction,
                 },
             )
         except ValueError:
+            self._remember_file(cache_key, sig, "", previous)
             return "skipped", 0, 0
 
         redactions = 0
@@ -383,12 +406,13 @@ class DesktopWatcherService:
                 redactions += res.total_redactions
             final_docs.append(Document(page_content=text, metadata=dict(doc.metadata)))
 
+        logger.info("Dosya indeksleniyor: %s (%d bölüm)", file_path.name, len(final_docs))
         indexed, chunks_added = manager.add_documents(final_docs)
         if not indexed:
             return "duplicate", 0, 0
 
+        self._remember_file(cache_key, sig, content_hash, previous)
         with self._lock:
-            self._seen_files[cache_key] = sig
             self._last_sync_at = datetime.now(UTC).isoformat()
             self._last_indexed_file = file_path.name
             self._last_error = None
@@ -404,6 +428,48 @@ class DesktopWatcherService:
         )
 
         return "indexed", chunks_added, redactions
+
+    def _remember_file(
+        self, cache_key: str, sig: list[int], content_hash: str, previous: list[Any] | None
+    ) -> None:
+        """Dosyanın son hâlini kaydeder; içerik değiştiyse eski sürümü indeksten çıkarır."""
+        with self._lock:
+            self._seen_files[cache_key] = [*sig, content_hash]
+            in_use = {entry[2] for entry in self._seen_files.values()}
+        old_hash = previous[2] if previous else ""
+        if old_hash and old_hash not in in_use:
+            self._delete_desktop_source(old_hash)
+
+    def _delete_desktop_source(
+        self, content_hash: str, keep_names: frozenset[str] = frozenset()
+    ) -> bool:
+        manager = get_vector_store_manager()
+        content = manager.get_source_content(content_hash)
+        if content is None or content["source_type"] != DesktopFolderConnector.source_type:
+            return False
+        if content["filename"] in keep_names:
+            return False
+        return manager.delete_by_content_hash(content_hash) > 0
+
+    def _forget_missing_files(self, folders: list[Path], present: set[str]) -> int:
+        """Silinen, taşınan veya artık kapsam dışı kalan dosyaları indeksten çıkarır.
+
+        Yalnızca indeks kaydı silinir, diskteki dosyalara dokunulmaz. Klasörlerden biri
+        okunamıyorsa (ör. OneDrive bağlı değil) hiçbir şey silinmez.
+        """
+        if not present or not all(folder.is_dir() for folder in folders):
+            return 0
+        with self._lock:
+            # O an okunamayan (ör. başka programda açık) dosyaların eski kaydı korunur
+            unread = {Path(path).name for path in present if path not in self._seen_files}
+            self._seen_files = {k: v for k, v in self._seen_files.items() if k in present}
+            valid = {entry[2] for entry in self._seen_files.values() if entry[2]}
+        manager = get_vector_store_manager()
+        indexed = manager.get_existing_metadata_values(
+            DesktopFolderConnector.source_type, "content_hash"
+        )
+        keep = frozenset(unread)
+        return sum(self._delete_desktop_source(stale, keep) for stale in indexed - valid)
 
     def sync_now(
         self,
@@ -429,12 +495,16 @@ class DesktopWatcherService:
             skipped_count = 0
             redacted_items_count = 0
             total_chunks = 0
+            readable: set[str] = set()
+            max_bytes = self._settings.DESKTOP_MAX_FILE_MB * 1024 * 1024
 
             for folder in folders:
                 files = self._iter_folder_files(folder, recursive=recursive)
                 for fpath in files:
                     scanned += 1
                     try:
+                        if 0 < fpath.stat().st_size <= max_bytes:
+                            readable.add(str(fpath))
                         st, chunks, redactions = self.index_single_file(
                             fpath,
                             category=resolved_cat,
@@ -457,8 +527,14 @@ class DesktopWatcherService:
                         )
                         skipped_count += 1
 
+            removed_count = self._forget_missing_files(folders, readable) if recursive else 0
+            if removed_count:
+                logger.info("Artık bulunmayan %d dosya indeksten çıkarıldı.", removed_count)
             with self._lock:
                 self._last_sync_at = datetime.now(UTC).isoformat()
+                no_text = sorted(Path(k).name for k, v in self._seen_files.items() if not v[2])
+            if no_text:
+                logger.info("Metin içermeyen %d dosya atlandı: %s", len(no_text), no_text[:10])
             self._save_seen_files()
 
             if indexed_count == 0:
@@ -524,7 +600,13 @@ class DesktopWatcherService:
         self._thread = None
 
     def _watch_loop(self, watch_dirs: list[str]) -> None:
-        # Yeni eklenen veya güncellenen dosyaları gerçek zamanlı izle (açılışta CPU/disk yormadan)
+        # Uygulama kapalıyken eklenen, değişen veya silinen dosyaları yakala
+        try:
+            self.sync_now()
+        except Exception:
+            logger.warning("Açılış klasör taraması tamamlanamadı.", exc_info=True)
+
+        # Sonrasında değişiklikleri gerçek zamanlı izle
         try:
             for changes in watch(
                 *watch_dirs,
@@ -535,10 +617,13 @@ class DesktopWatcherService:
             ):
                 if self._stop_event.is_set():
                     break
+                needs_cleanup = False
                 for change_type, raw_path in changes:
+                    fpath = Path(raw_path)
+                    if change_type == Change.deleted and raw_path in self._seen_files:
+                        needs_cleanup = True
                     if change_type not in (Change.added, Change.modified):
                         continue
-                    fpath = Path(raw_path)
                     if not self._is_eligible_file(fpath):
                         continue
                     try:
@@ -556,6 +641,8 @@ class DesktopWatcherService:
                         logger.warning(
                             "Otomatik indeksleme hatası (%s): %s", fpath.name, type(exc).__name__
                         )
+                if needs_cleanup:
+                    self.sync_now()
         except Exception as exc:
             with self._lock:
                 self._last_error = str(exc)

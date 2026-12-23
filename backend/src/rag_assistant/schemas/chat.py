@@ -54,6 +54,7 @@ class StoredChatMessage(BaseModel):
     filtersApplied: dict[str, str] | None = None
     createdAt: str
     isError: bool | None = None
+    feedback: Literal["up", "down"] | None = None
 
 
 class StoredChatSession(BaseModel):
@@ -64,6 +65,23 @@ class StoredChatSession(BaseModel):
     category: str | None = None
     messages: list[StoredChatMessage] = Field(default_factory=list)
     updatedAt: str
+
+
+class FeedbackRequest(BaseModel):
+    """Bir cevaba verilen begen / begenme geri bildirimi (insan degerlendirmesi)."""
+
+    rating: Literal["up", "down"]
+    question: str = Field(default="", max_length=4000)
+    answer: str = Field(default="", max_length=20000)
+    sources: list[str] = Field(default_factory=list, max_length=20)
+
+
+class FeedbackSummary(BaseModel):
+    """Toplanan geri bildirimlerin ozeti."""
+
+    status: str = "ok"
+    up: int = 0
+    down: int = 0
 
 
 class ChatRenameRequest(BaseModel):

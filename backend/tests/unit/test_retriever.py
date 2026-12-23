@@ -396,7 +396,7 @@ def test_topic_with_recency_keeps_only_topic_matches_newest_first(cfg: Settings)
     new = _doc("Kargo yeni", "kargo bildirimi", date="2026-12-05T08:00:00Z")
     store = _Store([other, old, new], dense={"gmail": [(other, 0.3), (old, 0.4), (new, 0.5)]})
 
-    result = _retriever(store, cfg).retrieve("kargo son mail")
+    result = _retriever(store, cfg).retrieve("kargo ile ilgili son mailler")
 
     assert result.used_recency_sort is True
     assert [d.metadata["filename"] for d in result.documents] == ["Kargo yeni", "Kargo eski"]
@@ -536,3 +536,16 @@ def test_real_topic_is_still_searched_with_recency(cfg: Settings) -> None:
 
     assert store.search_calls, "gerçek konu varken vektör araması yapılmalı"
     assert result.documents[0].metadata["filename"] == "Kargo bildirimi"
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("stack nedir ders notlarima gore", "stack nedir"),
+        ("stack nedir, ders notlarıma göre anlat", "stack nedir"),
+        ("bana anlat", "bana anlat"),
+        ("Mart faturası ne kadar", "Mart faturası ne kadar"),
+    ],
+)
+def test_filler_phrases_are_removed_before_searching(query: str, expected: str) -> None:
+    assert SmartRetriever.focus_query(query) == expected

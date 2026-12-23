@@ -110,6 +110,18 @@ _INLINE_SECRET_RE = re.compile(
     r"verification\s+code|security\s+code|otp)\s*[:=]\s*)([^\s,;]{4,})"
 )
 
+# Kullanicinin kendine yazdigi notlardaki bicimler: "sifre -> abc123", "e devlet ->Abc123!"
+_ARROW_SECRET_RE = re.compile(
+    r"(?i)((?:şifre\w*|sifre\w*|parola\w*|password|pass|pw|pin)\s*(?:-+>|=+>|→|=|:|\bis\b)\s*)"
+    r"(?!\[GİZLİ)([^\s,;]{4,})"
+)
+_ARROW_MIXED_RE = re.compile(
+    r"((?:-+>|=+>|→)\s*)((?=[^\s,;]*[A-Za-zÇĞİÖŞÜçğıöşü])(?=[^\s,;]*\d)[^\s,;]{6,})"
+)
+_LABELLED_TCKN_RE = re.compile(
+    r"(?i)(\b(?:t\.?\s?c\.?|tckn|kimlik)(?:\s*(?:no|numarası|kimlik))*\s*(?:-+>|=+>|→|=|:)?\s*)(\d{11})(?!\d)"
+)
+
 _IBAN_CANDIDATE_RE = re.compile(
     r"\b(?:TR|DE|GB|FR|NL|BE|CH|AT|ES|IT|SE|NO|DK|FI|PL|PT|IE|GR|CZ|RO|BG)\d{2}"
     r"(?:[ -]?[A-Z0-9]{4}){2,7}(?:[ -]?[A-Z0-9]{1,4})?\b",
@@ -176,6 +188,13 @@ def redact_sensitive_text(text: str) -> RedactionResult:
     # 3. Satır içi açık şifre / OTP atamaları
     masked, n = _INLINE_SECRET_RE.subn(r"\1[GİZLİ-BİLGİ]", masked)
     _bump("inline_secret", n)
+
+    masked, n = _ARROW_SECRET_RE.subn(r"\1[GİZLİ-BİLGİ]", masked)
+    _bump("inline_secret", n)
+    masked, n = _ARROW_MIXED_RE.subn(r"\1[GİZLİ-BİLGİ]", masked)
+    _bump("inline_secret", n)
+    masked, n = _LABELLED_TCKN_RE.subn(r"\1[TCKN-GİZLENDİ]", masked)
+    _bump("tckn", n)
 
     # 4. IBAN (mod-97 doğrulamalı)
     def _replace_iban(match: re.Match[str]) -> str:
