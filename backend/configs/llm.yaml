@@ -2,7 +2,7 @@
 ollama_base_url: http://localhost:11434
 llm_model: qwen2.5:7b
 embedding_model: bge-m3
-temperature: 0.1
+temperature: 0.0
 num_ctx: 4096
 keep_alive: "30m"
 embedding_keep_alive_seconds: 1800

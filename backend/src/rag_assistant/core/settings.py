@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = str(_LLM_YAML.get("embedding_model", "bge-m3"))
     LLM_TEMPERATURE: float = float(_LLM_YAML.get("temperature", 0.3))
     LLM_NUM_CTX: int = int(_LLM_YAML.get("num_ctx", 2048))
+    # Ekran kartına yüklenecek katman sayısı; boşsa Ollama kendisi seçer
+    LLM_NUM_GPU: int | None = None
     LLM_KEEP_ALIVE: str = str(_LLM_YAML.get("keep_alive", "30m"))
     EMBEDDING_KEEP_ALIVE_SECONDS: int = int(_LLM_YAML.get("embedding_keep_alive_seconds", 1800))
     # Bagli hesaplar icin periyodik arka plan senkronu (yalnizca yeni ogeler indekslenir)

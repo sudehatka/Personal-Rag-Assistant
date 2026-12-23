@@ -19,6 +19,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { hideCitationMarkers } from "@/lib/answerText";
 import {
   ALLOWED_EXTENSIONS,
   DEFAULT_CATEGORIES,
@@ -178,7 +179,7 @@ export function ChatWorkspace({
 
   const handleCopy = async (id: string, content: string) => {
     try {
-      await navigator.clipboard.writeText(content);
+      await navigator.clipboard.writeText(hideCitationMarkers(content));
       setCopiedId(id);
       setTimeout(() => setCopiedId(null), 1600);
     } catch {
@@ -530,7 +531,7 @@ export function ChatWorkspace({
 
                           <div className="rag-markdown text-[14px] text-zinc-200">
                             <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                              {msg.content}
+                              {hideCitationMarkers(msg.content)}
                             </ReactMarkdown>
                             {msg.isStreaming && (
                               <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-zinc-400 align-middle" />
@@ -586,7 +587,7 @@ export function ChatWorkspace({
                 })}
               </AnimatePresence>
 
-              {/* Canlı Akışlı Asistan Mesajı (ReactMarkdown kasmadan anlık akar) */}
+              {/* Canlı Akışlı Asistan Mesajı (son haliyle aynı biçimde akar) */}
               {streamingMessage && (
                 <div className="flex justify-start">
                   <div className="w-full rounded-2xl border border-white/10 bg-white/[0.025] px-5 py-4 backdrop-blur-md">
@@ -598,9 +599,10 @@ export function ChatWorkspace({
                         Kişisel Asistan
                       </span>
                     </div>
-                    <div className="whitespace-pre-wrap text-[14px] leading-relaxed text-zinc-200">
-                      {streamingMessage.content}
-                      <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-zinc-400 align-middle" />
+                    <div className="rag-markdown rag-writing text-[14px] text-zinc-200">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {streamingMessage.content}
+                      </ReactMarkdown>
                     </div>
                   </div>
                 </div>

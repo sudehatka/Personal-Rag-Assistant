@@ -141,3 +141,15 @@ body {
 [role="dialog"] .overflow-y-auto {
   background-color: #0c0c0f;
 }
+
+/* Yazılmakta olan cevabın sonundaki imleç */
+.rag-writing > *:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 0.95em;
+  margin-left: 3px;
+  border-radius: 2px;
+  background: #a1a1aa;
+  vertical-align: -0.12em;
+}

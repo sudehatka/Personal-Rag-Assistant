@@ -709,7 +709,7 @@ _NE_YAPACAGIM = re.compile(
     r"(?<!\w)(?:ne|neler)\s+(?:yapaca[ğg][ıi]m|yapmam|yapmal[ıi]y[ıi]m|yapaca[ğg][ıi]z)"
 )
 _EXPLICIT_ADD = re.compile(
-    r"(?<!\w)(?:ekle\w*|not al\w*|not et\w*|kaydet\w*|listeye al\w*|hatırlat\w*|unutma\w*)"
+    r"(?<!\w)(?:ekle(?!n|me(?!ni|m))\w*|not al\w*|not et\w*|kaydet\w*|listeye al\w*|hatırlat\w*|unutma\w*)"
 )
 _IMPLICIT_ADD = re.compile(
     r"\w+(?:acağım|eceğim|acağız|eceğiz)|\w+m[ae]m\s+(?:lazım|gerek\w*)|\w+mal[ıi]y[ıi]m|\w+meliyim|\w+(?:ım|im|um|üm|m)\s+var\s*$"
@@ -731,6 +731,10 @@ _DELETE = re.compile(
     r"(?<!\w)(?:sil|kaldır|çıkar|iptal\s+et)(?:er\s+misin|ir\s+misin|in|iver)?\s*[.!?]*$"
 )
 _QUESTION = re.compile(r"\?|(?<!\w)(?:m[ıiuü]|ne|neler|nedir|hangi|kim|kaç|nerede|nasıl)(?!\w)")
+_INFO_QUESTION = re.compile(
+    r"(?<!\w)(?:nere\w*|nas[ıi]l|neden|niye|nedir|hangi\w*|kim\w*|kaç)(?!\w)"
+)
+_POLITE_REQUEST = re.compile(r"m[ıi]s[ıi]n|musun|müsün")
 _NOT_PLANNER = re.compile(
     r"e-?posta|(?<!\w)mail|gmail|outlook|drive|masaüstü|belge|dosya|rapor(?:u|da|um)|pdf|metn|cevab"
 )
@@ -1029,6 +1033,8 @@ def handle_planner_message(raw: str, today: date | None = None) -> PlannerReply 
         return changed
 
     explicit = bool(_EXPLICIT_ADD.search(norm))
+    if explicit and _INFO_QUESTION.search(norm) and not _POLITE_REQUEST.search(norm):
+        explicit = False  # "listeye eleman nasıl eklenir" bir bilgi sorusudur, komut değildir
     implicit = bool(_IMPLICIT_ADD.search(norm)) and "?" not in norm
     if implicit and not explicit and not _PERIOD_WORDS.search(norm) and not parse_when(norm, today):
         # Tarih belirtilmeyen "…yapacağım" cümleleri belge sorusu olabilir; yalnızca açıkça kısa ifadeleri al

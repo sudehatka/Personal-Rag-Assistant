@@ -22,6 +22,9 @@ _ALIASES: dict[str, tuple[str, ...]] = {
     "sinav": ("exam", "midterm"),
     "yigin": ("stack",),
     "sirala": ("sorting",),
+    "tutar": ("topla", "fiyat", "ucret"),
+    "fiyat": ("tutar", "topla", "ucret"),
+    "ucret": ("tutar", "topla", "fiyat"),
 }
 
 # Drive bağlayıcısı her sayfanın başına bu iki satırı ekler; içerik değildir

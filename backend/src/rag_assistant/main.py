@@ -50,7 +50,14 @@ def _prewarm_ollama_models(app_settings: Settings) -> None:
                     "model": app_settings.LLM_MODEL,
                     "prompt": "",
                     "keep_alive": app_settings.LLM_KEEP_ALIVE,
-                    "options": {"num_ctx": app_settings.LLM_NUM_CTX},
+                    "options": {
+                        "num_ctx": app_settings.LLM_NUM_CTX,
+                        **(
+                            {"num_gpu": app_settings.LLM_NUM_GPU}
+                            if app_settings.LLM_NUM_GPU is not None
+                            else {}
+                        ),
+                    },
                 },
             )
             client.post(

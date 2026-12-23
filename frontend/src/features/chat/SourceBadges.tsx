@@ -129,7 +129,7 @@ export function SourceBadges({ sources }: SourceBadgesProps) {
               }`}
             >
               <span className="font-mono text-[10px] text-indigo-300">
-                [{idx + 1}]
+                {idx + 1}.
               </span>
               <FileText className="h-3 w-3 shrink-0 text-zinc-400 group-hover:text-zinc-200" />
               <span className="max-w-[260px] truncate font-medium">

@@ -18,6 +18,7 @@ from rag_assistant.rag.hybrid import (
     reciprocal_rank_fusion,
     tokenize,
 )
+from rag_assistant.rag.passages import best_passage
 from rag_assistant.rag.prompts import PromptRegistry, get_prompt_registry
 from rag_assistant.rag.reranker import CrossEncoderReranker
 from rag_assistant.rag.tables import TABLE_ROW_RE, matching_date_rows
@@ -31,6 +32,7 @@ from rag_assistant.rag.text_utils import (
     stem,
     stem_variants,
 )
+from rag_assistant.rag.transactions import asks_price, find_records, has_amount
 from rag_assistant.rag.vector_store import VectorStoreManager, get_vector_store_manager
 from rag_assistant.schemas import ChatHistoryItem, SourceMetadata
 
@@ -148,6 +150,9 @@ _ADDRESS_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _MAIL_TYPES = frozenset({"gmail", "outlook"})
 _IMPORTANT_WINDOW_DAYS = 14
 _IMPORTANT_LIMIT = 8
+_MAIL_PASSAGE_CHARS = 1000
+# Modelin okuyacağı toplam metin: her 100 karakter ilk kelimeyi yaklaşık yarım saniye geciktirir
+_CONTEXT_BUDGET_CHARS = 3000
 
 _FOLLOWUP_REF_RE = re.compile(
     r"\b(?:bu\s+(?:mail\w*|belge\w*|dosya\w*|konu\w*|ders\w*|mesaj\w*)|o\s+(?:mail\w*|belge\w*|dosya\w*)|bunu|bunun|buna|bunları|ondan|ona|kim\s+(?:göndermiş|atmış|yazmış))\b",
@@ -366,7 +371,7 @@ class SmartRetriever:
                 header_parts.append(f"Sayfa: {page}")
 
             content = clean_for_reading(doc.page_content)
-            if len(content) > max_chars:
+            if len(content) > max_chars and not meta.get("is_passage"):
                 content = content[:max_chars].rstrip() + "…"
             blocks.append(f"[{' | '.join(header_parts)}]\n{content}")
         return "\n\n---\n\n".join(blocks)
@@ -450,6 +455,33 @@ class SmartRetriever:
             body = mail_body(str(full["content"])).strip() if full else ""
             complete.append(Document(page_content=body, metadata=meta) if body else doc)
         return complete
+
+    def _mail_passages(self, query: str, documents: list[Document], limit: int) -> list[Document]:
+        """E-posta parçalarını mail başına tek, soruyla en ilgili bölüme dönüştürür.
+
+        Üst bilgi ve gövde ayrı parçalara düştüğü için tek parça çoğu zaman cevabı taşımaz.
+        """
+        reads_full = hasattr(self._vector_store, "get_source_content")
+        words = [*self._topic_words(query), *(["tutar"] if asks_price(query) else [])]
+        result: list[Document] = []
+        done: set[str] = set()
+        for doc in documents:
+            chash = str(doc.metadata.get("content_hash", ""))
+            if doc.metadata.get("source_type") not in _MAIL_TYPES or not chash or not reads_full:
+                result.append(doc)
+                continue
+            if chash in done:
+                continue
+            done.add(chash)
+            full = self._vector_store.get_source_content(chash)
+            body = clean_for_reading(mail_body(str(full["content"]))) if full else ""
+            passage = best_passage(body, words, limit)
+            result.append(
+                Document(page_content=passage, metadata={**doc.metadata, "is_passage": True})
+                if passage
+                else doc
+            )
+        return result
 
     def _with_table_rows(self, query: str, documents: list[Document]) -> list[Document]:
         """Tarih tablosu parçalarını, sayfanın soruyla ilgili satırlarıyla değiştirir.
@@ -567,7 +599,42 @@ class SmartRetriever:
         ranked = sorted(zip(scores, range(len(pool)), strict=True), key=lambda p: (-p[0], p[1]))
         best = ranked[0][0]
         floor = max(self._settings.RERANK_MIN_SCORE, best * 0.08)
-        return [pool[i] for value, i in ranked if value >= floor][:top_n]
+        kept = [(value, pool[i]) for value, i in ranked if value >= floor]
+        # Benzer puanlı maillerden ("siparişim", "faturam") yeni olan öne geçsin
+        dates = sorted(
+            {str(d.metadata.get("upload_date", "")) for _, d in kept if self._is_mail(d)}
+        )
+        if len(dates) > 1:
+            bonus = {day: 0.15 * best * i / (len(dates) - 1) for i, day in enumerate(dates)}
+            kept.sort(
+                key=lambda p: (
+                    -p[0]
+                    - (
+                        bonus[str(p[1].metadata.get("upload_date", ""))]
+                        if self._is_mail(p[1])
+                        else 0.0
+                    )
+                )
+            )
+        return [doc for _, doc in kept][:top_n]
+
+    def _fit_context_budget(self, documents: list[Document]) -> list[Document]:
+        """En alakalı kaynakları toplam metin sınırına kadar tutar; ilk kaynak hep kalır."""
+        kept: list[Document] = []
+        used = 0
+        for doc in documents:
+            size = len(doc.page_content)
+            if not doc.metadata.get("is_passage"):
+                size = min(size, self._settings.MAX_CONTEXT_CHARS_PER_CHUNK)
+            if kept and used + size > _CONTEXT_BUDGET_CHARS:
+                continue
+            kept.append(doc)
+            used += size
+        return kept
+
+    @staticmethod
+    def _is_mail(doc: Document) -> bool:
+        return doc.metadata.get("source_type") in _MAIL_TYPES
 
     def retrieve(
         self,
@@ -795,14 +862,49 @@ class SmartRetriever:
             fused = reciprocal_rank_fusion(
                 [docs for docs, _ in ranked_lists],
                 weights=[weight for _, weight in ranked_lists],
-                top_k=pool_size,
+                top_k=pool_size * 3 if uses_reranker else pool_size,
             )
         else:
             fused = ranked_lists[0][0][:pool_size] if ranked_lists else []
 
-        # 5) "X ile ilgili son mail": konuyu gercekten iceren kaynaklari en yeniden eskiye sirala
         used_recency = False
-        if wants_recency and meaningful_topic_tokens and advanced and bm25_bundle is not None:
+        # "Siparişimin tutarı", "faturam": reklamlar yerine kayıt maillerinden cevapla
+        if advanced and bm25_bundle is not None:
+            corpus = bm25_bundle[0]
+            if date_range is not None:
+                corpus = [d for d in corpus if date_range.contains(d.metadata.get("upload_date"))]
+            records = self._mail_passages(
+                search_text,
+                find_records(effective_query, self._topic_words(search_text), corpus)[:12],
+                _MAIL_PASSAGE_CHARS,
+            )
+            if asks_price(effective_query):
+                records = [d for d in records if has_amount(d.page_content)]
+            if records:
+                used_recency = True
+                several = re.search(r"l[ae]r[ıi]m", effective_query.lower())
+                if several and not asks_price(effective_query):
+                    # "Faturalarım neler": kayıtlar olduğu gibi listelenir, model yorumlamaz
+                    listed = records[:8]
+                    return RetrievalResult(
+                        documents=listed,
+                        sources=self.extract_sources(listed),
+                        filters_applied=filters_applied,
+                        used_recency_sort=True,
+                        search_query=search_text,
+                        list_only=True,
+                        steps=[*steps, "retrieve"],
+                    )
+                fused = records[:2]
+
+        # 5) "X ile ilgili son mail": konuyu gercekten iceren kaynaklari en yeniden eskiye sirala
+        if (
+            not used_recency
+            and wants_recency
+            and meaningful_topic_tokens
+            and advanced
+            and bm25_bundle is not None
+        ):
             corpus = bm25_bundle[0]
             if date_range is not None:
                 corpus = [d for d in corpus if date_range.contains(d.metadata.get("upload_date"))]
@@ -815,7 +917,10 @@ class SmartRetriever:
 
         # 6) Rerank: soru ile parcayi birlikte okuyan cross-encoder en ilgili adaylari secer
         if fused and not used_recency:
-            fused = self._drop_duplicate_passages(fused) if advanced else fused
+            if advanced:
+                fused = [d for d in fused if re.search(r"\w{2}", clean_for_reading(d.page_content))]
+                fused = self._mail_passages(search_text, fused, self._settings.CHUNK_SIZE)
+                fused = self._drop_duplicate_passages(fused)[:pool_size]
             reranked = self._rerank(search_text, fused, top_k) if advanced else None
             if reranked is not None:
                 steps.append("rerank")
@@ -823,6 +928,7 @@ class SmartRetriever:
             fused = fused[:top_k]
             if advanced:
                 fused = self._with_table_rows(search_text, fused)
+                fused = self._mail_passages(search_text, fused, _MAIL_PASSAGE_CHARS)
             if wants_recency and fused:
                 fused = dedupe_by_source_latest(fused, limit=top_k)
                 used_recency = True
@@ -833,6 +939,8 @@ class SmartRetriever:
             len(fused),
             time.perf_counter() - t0,
         )
+        if not wants_full_dump and advanced:
+            fused = self._fit_context_budget(fused)
         return RetrievalResult(
             documents=fused,
             sources=self.extract_sources(fused),

@@ -24,6 +24,7 @@ import {
   uploadDocument,
   uploadLinkedInArchive,
 } from "@/lib/api";
+import { createSmoothReveal } from "@/lib/answerText";
 import {
   ALLOWED_EXTENSIONS,
   LINKEDIN_ALLOWED_EXTENSIONS,
@@ -631,20 +632,11 @@ export function AssistantShell() {
 
       // Token'ları sessions state'ine dokunmadan yalnızca aktif streaming balonunda akıt
       let accumulated = "";
-      let rafId: number | null = null;
+      let finalText: string | null = null;
       let finished = false;
 
-      const cancelPendingFrame = () => {
-        if (rafId !== null) {
-          window.cancelAnimationFrame(rafId);
-          rafId = null;
-        }
-      };
-
-      const flushStreamingBubble = () => {
-        rafId = null;
+      const reveal = createSmoothReveal((text) => {
         if (finished) return;
-        const text = accumulated;
         setStreamingState({
           sessionId: targetSessionId!,
           message: {
@@ -658,11 +650,11 @@ export function AssistantShell() {
             isStreaming: true,
           },
         });
-      };
+      });
 
       const commitFinalAssistant = (finalMsg: ChatMessage) => {
         finished = true;
-        cancelPendingFrame();
+        reveal.cancel();
         const sid = targetSessionId!;
         setStreamingState(null);
         setSessions((prev) =>
@@ -700,19 +692,19 @@ export function AssistantShell() {
               }
             },
             onFinal: (content, sources) => {
-              accumulated = content;
+              finalText = content;
               pendingMeta = { ...pendingMeta, sources };
             },
             onToken: (token) => {
               if (finished) return;
               accumulated += token;
-              if (rafId === null) {
-                rafId = window.requestAnimationFrame(flushStreamingBubble);
-              }
+              reveal.push(accumulated);
             },
           }
         );
 
+        await reveal.finish();
+        if (finalText !== null) accumulated = finalText;
         if (accumulated.length > 0) {
           commitFinalAssistant({
             id: assistantMsgId,
@@ -726,7 +718,7 @@ export function AssistantShell() {
           });
         } else {
           finished = true;
-          cancelPendingFrame();
+          reveal.cancel();
           setStreamingState(null);
         }
       } catch (err) {
@@ -749,7 +741,7 @@ export function AssistantShell() {
         });
       } finally {
         finished = true;
-        cancelPendingFrame();
+        reveal.cancel();
         setStreamingState(null);
         setIsSending(false);
       }

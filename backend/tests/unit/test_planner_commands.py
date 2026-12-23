@@ -112,3 +112,12 @@ def test_snow_questions_go_to_the_weather_service(message, monkeypatch) -> None:
 
 def test_academic_calendar_question_goes_to_documents() -> None:
     assert handle_planner_message("akademik takvime göre final sınavları ne zaman") is None
+
+
+def test_information_question_is_not_added_to_the_calendar() -> None:
+    for question in (
+        "queue'ya eleman nereden eklenir nereden çıkarılır",
+        "listeye eleman nasıl eklenir",
+        "bağlı listeye eklenen eleman nerede durur",
+    ):
+        assert handle_planner_message(question) is None

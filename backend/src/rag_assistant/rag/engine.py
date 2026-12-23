@@ -99,6 +99,7 @@ class RAGEngine:
             base_url=self._settings.OLLAMA_BASE_URL,
             temperature=self._settings.LLM_TEMPERATURE,
             num_ctx=self._settings.LLM_NUM_CTX,
+            num_gpu=self._settings.LLM_NUM_GPU,
             repeat_penalty=1.1,
             num_predict=700,
             keep_alive=self._settings.LLM_KEEP_ALIVE,
