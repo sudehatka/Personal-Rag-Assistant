@@ -23,10 +23,13 @@ _KINDS: list[tuple[re.Pattern[str], re.Pattern[str]]] = [
         re.compile(r"\babonelig(?:im|imin)|\babonelikler?im"),
         re.compile(r"abonelig|abonelik|subscription|makbuz|receipt"),
     ),
-    (re.compile(r"\bkargo(?:m|larim)"), re.compile(r"kargo|yola cik|teslim|shipped|delivery")),
+    (
+        re.compile(r"\bkargo(?:m|larim)"),
+        re.compile(r"kargo|yola cik|yolda|teslim|shipped|delivery"),
+    ),
 ]
 _PROMO_SUBJECT_RE = re.compile(
-    r"indirim|firsat|kampanya|hediye|kazan|kupon|sepet|unuttun|son \d+ (?:saat|gun)|% ?\d|\d ?%"
+    r"daha hizli teslim|indirim|firsat|kampanya|hediye|kazan|kupon|sepet|unuttun|son \d+ (?:saat|gun)|% ?\d|\d ?%"
 )
 # Gönderilemeyen e-posta bildirimleri "delivery" geçse de kargo kaydı değildir
 _BOUNCE_RE = re.compile(r"delivery status|mailer-daemon|undeliver|teslim edilemedi")

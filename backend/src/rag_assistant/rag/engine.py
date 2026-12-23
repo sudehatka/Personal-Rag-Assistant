@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -289,18 +290,20 @@ class RAGEngine:
     def warm_up(self) -> None:
         self._retriever.warm_up()
 
-    @staticmethod
-    def _finalize(answer: str, retrieval: RetrievalResult) -> tuple[str, list[SourceMetadata]]:
+    def _finalize(
+        self, answer: str, retrieval: RetrievalResult
+    ) -> tuple[str, list[SourceMetadata]]:
         """Kaynakçayı denetler: yalnızca cevabı gerçekten destekleyen kaynaklar kalır."""
         if not retrieval.documents:
             return answer.strip(), []
-        text, used = ground_citations(_drop_echoed_question(answer), retrieval.documents)
+        text, used = ground_citations(
+            _drop_echoed_question(answer), retrieval.documents, self._retriever.meaning_scorer()
+        )
         return text, SmartRetriever.extract_sources([retrieval.documents[i] for i in used])
 
-    @classmethod
-    def _final_event(cls, answer: str, retrieval: RetrievalResult) -> dict[str, Any] | None:
+    def _final_event(self, answer: str, retrieval: RetrievalResult) -> dict[str, Any] | None:
         """Akış bittiğinde denetlenmiş metni ve kaynakçayı arayüze bildirir."""
-        text, sources = cls._finalize(answer, retrieval)
+        text, sources = self._finalize(answer, retrieval)
         if text == answer.strip() and sources == retrieval.sources:
             return None
         return {"type": "final", "content": text, "sources": [s.model_dump() for s in sources]}
@@ -370,7 +373,7 @@ class RAGEngine:
                     first_seen = True
                     self._log_first_token(model_name, t0)
                 yield {"type": "token", "content": piece}
-        final = self._final_event("".join(pieces), retrieval)
+        final = await asyncio.to_thread(self._final_event, "".join(pieces), retrieval)
         if final is not None:
             yield final
         yield {"type": "done"}

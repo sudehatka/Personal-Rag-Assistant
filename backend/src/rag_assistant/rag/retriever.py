@@ -176,6 +176,22 @@ def _drop_generic_tokens(tokens: list[str]) -> list[str]:
     ]
 
 
+_COMPARISON_RE = re.compile(
+    r"^(?P<left>.{2,40}?)\s+(?:ile|ve|vs\.?)\s+(?P<right>.{2,40}?)\s+"
+    r"(?:aras[ıi]nda(?:ki)?\s+)?(?:temel\s+|ana\s+)?(?:fark|kar[şs][ıi]la[şs]t[ıi]r)",
+    re.IGNORECASE,
+)
+
+
+def comparison_sides(query: str) -> tuple[str, str] | None:
+    """ "Stack ile queue arasındaki fark ne" -> ("stack", "queue"); karşılaştırma değilse None."""
+    match = _COMPARISON_RE.search(query.strip())
+    if match is None:
+        return None
+    left, right = (re.sub(r"['’]\w+$", "", match[k]).strip() for k in ("left", "right"))
+    return (left, right) if left and right else None
+
+
 @dataclass(slots=True)
 class RetrievalResult:
     """Hibrit arama sonucu, kaynak listesi, uygulanan filtreler ve tam döküm bayrağı."""
@@ -618,6 +634,16 @@ class SmartRetriever:
             )
         return [doc for _, doc in kept][:top_n]
 
+    def meaning_scorer(self):
+        """Kaynakça denetiminin kullandığı anlam puanlayıcı; reranker kapalıysa None."""
+        if (
+            self._reranker is None
+            or not self._settings.RERANK_ENABLED
+            or self._settings.RAG_MODE == "naive"
+        ):
+            return None
+        return self._reranker.score
+
     def _fit_context_budget(self, documents: list[Document]) -> list[Document]:
         """En alakalı kaynakları toplam metin sınırına kadar tutar; ilk kaynak hep kalır."""
         kept: list[Document] = []
@@ -711,6 +737,32 @@ class SmartRetriever:
         )
 
         t0 = time.perf_counter()
+
+        # Karşılaştırmada tek arama iki konuyu da anlatan sayfayı kaçırır: soru iki soruya çevrilir
+        sides = comparison_sides(effective_query) if advanced and not inferred_sources else None
+        if sides is not None and date_range is None:
+            per_side = [
+                [
+                    doc
+                    for doc in self.retrieve(
+                        f"{side} nedir, temel işlemleri nelerdir",
+                        source_type=source_type,
+                        category=category,
+                        today=today,
+                    ).documents
+                    if len(clean_for_reading(doc.page_content)) >= 60  # yalnızca başlık olan sayfa
+                ][:2]
+                for side in sides
+            ]
+            if all(per_side):
+                merged = self._drop_duplicate_passages([d for docs in per_side for d in docs])
+                return RetrievalResult(
+                    documents=merged,
+                    sources=self.extract_sources(merged),
+                    filters_applied=filters_applied,
+                    search_query=search_text,
+                    steps=["routing", "rewrite", "retrieve", "fusion", "rerank"],
+                )
 
         # 1) "Son gelen 5 mailim nedir?" gibi konudan bagimsiz dogrudan tarih sirali sorgular
         # "son 12 mail" icindeki sayi bir konu degil adet belirtir: konu cikarimindan once at.

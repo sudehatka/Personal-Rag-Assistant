@@ -8,6 +8,7 @@ altındaki kaynakça gerçekten o cevabı destekleyen belgelerden oluşur.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from langchain_core.documents import Document
 
@@ -33,11 +34,16 @@ _NOT_FOUND_RE = re.compile(
     re.IGNORECASE,
 )
 _BARE_NOT_FOUND_RE = re.compile(
-    r"\s*(?:bu|bu konuda|başka)?\s*bilgi\w*\s+kaynaklarda\s+(?:bulunamadı|yer almıyor)\s*(?:\[\d+\]\s*)*[.!\s]*\Z",
+    r"\s*(?:bu|bu konuda|başka)?\s*bilgi\w*\s+kaynaklarda\s+(?:bulunamadı|yer almıyor|bulunur|bulunmaktadır)\s*(?:\[\d+\]\s*)*[.:!\s]*\Z",
     re.IGNORECASE,
 )
 _STOP = {fold(word) for word in _TR_STOPWORDS}
 _MIN_SUPPORT = 0.3
+# Reranker puanı: desteklenen cümleler 0.7 üstü, ilgisiz veya yanlış cümleler 0.1 altı ölçüldü
+_MIN_MEANING_SCORE = 0.5
+_MAX_SCORED_SENTENCES = 6
+
+Scorer = Callable[[str, list[Document]], "list[float] | None"]
 
 
 def _content_terms(text: str) -> set[str]:
@@ -49,8 +55,14 @@ def _drop_unknown_urls(answer: str, context: str) -> str:
     return _BARE_URL_RE.sub(lambda m: m.group(0) if m.group(0) in context else "", answer)
 
 
-def ground_citations(answer: str, documents: list[Document]) -> tuple[str, list[int]]:
-    """(temizlenmiş cevap, kullanılan belge indeksleri) döner; [n] sayıları yeni sıraya uyar."""
+def ground_citations(
+    answer: str, documents: list[Document], scorer: Scorer | None = None
+) -> tuple[str, list[int]]:
+    """(temizlenmiş cevap, kullanılan belge indeksleri) döner; [n] sayıları yeni sıraya uyar.
+
+    `scorer` verilirse, işaretsiz ve kelimeleri örtüşmeyen cümleler (Türkçe cevap / İngilizce belge)
+    anlam puanıyla kaynağa bağlanır.
+    """
     text = answer.strip()
     if not documents or not text:
         return text, []
@@ -72,6 +84,7 @@ def ground_citations(answer: str, documents: list[Document]) -> tuple[str, list[
     order: list[int] = []
     rebuilt: list[str] = []
     cursor = 0
+    scored = 0
     boundaries = [*(m.span() for m in _SENTENCE_RE.finditer(text)), (len(text), len(text))]
     for start, end in boundaries:
         sentence, separator = text[cursor:start], text[start:end]
@@ -93,6 +106,17 @@ def ground_citations(answer: str, documents: list[Document]) -> tuple[str, list[
         ]
         if not kept and len(terms) >= 2 and best >= max(_MIN_SUPPORT, 0.5):
             kept = [support.index(best)]
+        if (
+            not kept
+            and scorer is not None
+            and len(terms) >= 3
+            and scored < _MAX_SCORED_SENTENCES
+            and not _NOT_FOUND_RE.search(body)
+        ):
+            scored += 1
+            meaning = scorer(body, documents) or []
+            if meaning and max(meaning) >= _MIN_MEANING_SCORE:
+                kept = [meaning.index(max(meaning))]
         for index in kept:
             if index not in order:
                 order.append(index)
