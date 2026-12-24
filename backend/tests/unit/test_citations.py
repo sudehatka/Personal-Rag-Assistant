@@ -39,9 +39,14 @@ def test_invented_links_are_removed() -> None:
 
 
 def test_not_found_answer_has_no_sources() -> None:
-    for answer in ("Bu bilgi kaynaklarda bulunamadı.", "Bu bilgi kaynaklarda bulunamadı. [1]"):
+    for answer in (
+        "Bu bilgi kaynaklarda bulunamadı.",
+        "Bu bilgi kaynaklarda bulunamadı. [1]",
+        "Bu bilgiyi kayıtlarında bulamadım.",
+        "Bu bilgiyi kayıtlarında bulamadım. RGB genelde renk modelidir.",
+    ):
         text, used = ground_citations(answer, _DOCS)
-        assert text == "Bu bilgi kaynaklarda bulunamadı."
+        assert text == "Bu bilgiyi kayıtlarında bulamadım."
         assert used == []
 
 
@@ -56,3 +61,11 @@ def test_contradicting_not_found_line_is_dropped() -> None:
 def test_echoed_question_line_is_dropped() -> None:
     assert _drop_echoed_question("Stack nedir?\n\nSon giren ilk çıkar.") == "Son giren ilk çıkar."
     assert _drop_echoed_question("Hangisi?") == "Hangisi?"
+
+
+def test_not_found_phrase_is_held_back_while_streaming() -> None:
+    from rag_assistant.rag.engine import visible_piece
+
+    assert visible_piece(["Bu bilgi", " kaynaklarda"], 0) == ""
+    assert visible_piece(["Bu bilgi", " kaynaklarda", " var"], 0) == "Bu bilgi kaynaklarda var"
+    assert visible_piece(["Stack", " bir"], 5) == " bir"

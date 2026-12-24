@@ -17,7 +17,7 @@ from langchain_ollama import ChatOllama
 
 from rag_assistant.connectors.desktop import get_desktop_watcher_service
 from rag_assistant.core.settings import Settings, settings
-from rag_assistant.rag.citations import ground_citations
+from rag_assistant.rag.citations import NOT_FOUND_REPLY, ground_citations
 from rag_assistant.rag.listing import answer_listing
 from rag_assistant.rag.prompts import PromptRegistry, get_prompt_registry
 from rag_assistant.rag.reranker import get_reranker
@@ -33,12 +33,17 @@ _DRAFT_OR_REWRITE_RE = re.compile(
     re.IGNORECASE,
 )
 
-NO_EVIDENCE_REPLY = (
-    "Yüklü belgelerin ve e-postaların arasında bu konuyla ilgili bir kayıt bulamadım. "
-    "Bilgi uydurmamak için tahmin yürütmüyorum.\n\n"
-    "İlgili e-postayı (**Gmail / Outlook**) veya belgeyi (**Drive / Masaüstü / Yerel Dosya**) "
-    "senkronize ettikten sonra tekrar sorabilirsin."
-)
+NO_EVIDENCE_REPLY = NOT_FOUND_REPLY
+_MODEL_NOT_FOUND = "Bu bilgi kaynaklarda bulunamadı."
+
+
+def visible_piece(pieces: list[str], shown: int) -> str:
+    """Ekrana gönderilecek yeni metin; model "bulunamadı" kalıbını yazıyorsa bekletir.
+
+    Kalıp, son denetimde kısa cevaba çevrilir; böylece kullanıcı cümlenin değiştiğini görmez.
+    """
+    text = "".join(pieces)
+    return "" if _MODEL_NOT_FOUND.startswith(text.strip()) else text[shown:]
 
 
 _DUMP_LIMIT = 3500
@@ -339,6 +344,7 @@ class RAGEngine:
         t0 = time.perf_counter()
         first_seen = False
         pieces: list[str] = []
+        shown = 0
         for chunk in llm.stream(messages):
             piece = str(chunk.content or "")
             if piece:
@@ -346,7 +352,10 @@ class RAGEngine:
                 if not first_seen:
                     first_seen = True
                     self._log_first_token(model_name, t0)
-                yield {"type": "token", "content": piece}
+                visible = visible_piece(pieces, shown)
+                if visible:
+                    shown += len(visible)
+                    yield {"type": "token", "content": visible}
         final = self._final_event("".join(pieces), retrieval)
         if final is not None:
             yield final
@@ -365,6 +374,7 @@ class RAGEngine:
         t0 = time.perf_counter()
         first_seen = False
         pieces: list[str] = []
+        shown = 0
         async for chunk in llm.astream(messages):
             piece = str(chunk.content or "")
             if piece:
@@ -372,7 +382,10 @@ class RAGEngine:
                 if not first_seen:
                     first_seen = True
                     self._log_first_token(model_name, t0)
-                yield {"type": "token", "content": piece}
+                visible = visible_piece(pieces, shown)
+                if visible:
+                    shown += len(visible)
+                    yield {"type": "token", "content": visible}
         final = await asyncio.to_thread(self._final_event, "".join(pieces), retrieval)
         if final is not None:
             yield final

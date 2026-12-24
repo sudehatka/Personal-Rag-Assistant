@@ -33,8 +33,10 @@ _NOT_FOUND_RE = re.compile(
     r"|\bbilmiyorum\b|\byer\s+almıyor\b",
     re.IGNORECASE,
 )
+# Bilinmeyen her soruda verilen tek kısa cevap
+NOT_FOUND_REPLY = "Bu bilgiyi kayıtlarında bulamadım."
 _BARE_NOT_FOUND_RE = re.compile(
-    r"\s*(?:bu|bu konuda|başka)?\s*bilgi\w*\s+kaynaklarda\s+(?:bulunamadı|yer almıyor|bulunur|bulunmaktadır)\s*(?:\[\d+\]\s*)*[.:!\s]*\Z",
+    r"\s*(?:bu|bu konuda|başka)?\s*bilgi\w*\s+(?:kaynaklar|kayıtlar)\w*\s+(?:bulunamadı|bulamadım|yer almıyor|bulunur|bulunmaktadır)\s*(?:\[\d+\]\s*)*[.:!\s]*\Z",
     re.IGNORECASE,
 )
 _STOP = {fold(word) for word in _TR_STOPWORDS}
@@ -131,10 +133,12 @@ def ground_citations(
         # Kaynaklı bir cevabın sonuna eklenen "bilgi bulunamadı" cümlesi çelişki yaratır
         informative = [part for part in rebuilt if not _BARE_NOT_FOUND_RE.match(part)]
         if not any(part.strip() for part in informative):
-            return "Bu bilgi kaynaklarda bulunamadı.", []
+            return NOT_FOUND_REPLY, []
         rebuilt = informative
     final = "".join(rebuilt).strip()
     if not order:
+        if _NOT_FOUND_RE.search(rebuilt[0]):
+            return NOT_FOUND_REPLY, []  # kaynaksız açıklama eklenmez
         if _NOT_FOUND_RE.search(final):
             return final, []
         # Cümle düzeyinde eşleşme yok: cevabın bütününe en çok destek veren belgeyi göster
