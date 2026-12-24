@@ -4,15 +4,16 @@ Tamamen yerel bilgisayarınızda çalışan, gizlilik odaklı kişisel **RAG (Re
 
 ## Özellikler
 
-- **%100 Yerel Yapay Zeka:** [Ollama](https://ollama.com/) (`qwen2.5:7b` + `bge-m3`) ve yerel `ChromaDB` vektör veritabanı ile dış bulut LLM servislerine veri göndermeden çalışır.
-- **Doğal Sohbet + Akışlı Yanıt (SSE Streaming):** Günlük sohbetlerde vektör aramasını atlayarak anlık, belge sorularında kaynakçalı ve kelime kelime akan yanıt üretir.
-- **Çoklu Veri Bağlayıcıları & Gizlilik Kalkanı:**
+- **Yerel çalışan modeller:** [Ollama](https://ollama.com/) (`qwen2.5:7b` + `bge-m3`) ve yerel `ChromaDB` vektör veritabanı kullanılır; belgeler ve sorular bulut LLM servislerine gönderilmez.
+- **Doğal Sohbet + Akışlı Yanıt:** Günlük sohbetlerde vektör aramasını atlayarak anlık, belge sorularında kaynakçalı yanıtı kelime kelime (NDJSON akışı) gönderir.
+- **Veri bağlayıcıları ve gizlilik:**
   - **Masaüstü Canlı İzleyici:** Masaüstüne eklenen `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.csv`, `.txt`, `.md` belgelerini otomatik algılar ve kopya oluşturmadan indeksler.
   - **Gmail & Google Drive:** Salt-okunur OAuth 2.0 + PKCE (`gmail.readonly`, `drive.readonly`), RAM içi ayrıştırma, OTP/2FA dışlama ve hassas veri maskeleme (TCKN, IBAN, kart, API anahtarı, şifre).
   - **Outlook (Microsoft Graph):** Yerel MSAL Device Code akışı, salt-okunur e-posta senkronizasyonu ve PII maskeleme.
   - **LinkedIn:** Dışa aktarılan `.zip` / `.csv` arşivlerini yerel olarak indeksler.
+- **Kaynakça denetimi:** Cevabın altındaki her kaynak, dayandığı metin parçası ve bağlantısıyla gösterilir.
 - **Kişisel Planlayıcı & Hava Durumu:** Günlük/haftalık/aylık yapılacaklar listesi, sohbetten doğal dil ile görev ekleme/sorgulama ve Open-Meteo hava durumu kartı.
-- **Mühendislik Altyapısı:** YAML tabanlı konfigürasyon (`backend/configs/`), recall / MRR / mAP ölçen değerlendirme betiği, Pytest + Ruff + Pre-commit + GitHub Actions CI, Docker Compose ve MkDocs dokümantasyonu.
+- **Geliştirme altyapısı:** YAML tabanlı konfigürasyon (`backend/configs/`), recall / MRR / mAP ölçen değerlendirme betiği, Pytest + Ruff + Pre-commit + GitHub Actions CI, Docker Compose ve MkDocs dokümantasyonu.
 
 ## Kişisel Asistan Olarak Nasıl Çalışır?
 
@@ -44,63 +45,101 @@ Drive'daki sunumda yatırım bütçesi nedir?
 Son 5 mailimi özetle.
 ```
 
-## RAG Hattı ve Derste Anlatılan Kavramlar
+## Mimari
 
-Her soru aşağıdaki adımlardan geçer; hangi adımların çalıştığı backend günlüğünde `Arama adimlari: ...` satırında
-görülür.
+```mermaid
+flowchart LR
+    UI["Next.js arayüzü"] -->|"REST + NDJSON akışı"| API["FastAPI"]
+    API --> PLAN["Planlayıcı"]
+    API --> RAG["RAG hattı"]
+    SRC["Gmail · Drive · Outlook<br/>LinkedIn · masaüstü"] --> MASK["Maskeleme<br/>parçalama"] --> DB[("ChromaDB")]
+    RAG --> DB
+    RAG --> LLM["Ollama<br/>qwen2.5:7b · bge-m3"]
+```
 
-| Kavram | Projedeki karşılığı |
+### Soru cevaplama hattı
+
+```text
+soru → routing → rewrite → retrieve (vektör + BM25 + dosya adı) → fusion (RRF)
+     → rerank (cross-encoder) → read (LLM) → kaynakça denetimi → cevap
+```
+
+| Adım | Gerçekleştirim |
 | --- | --- |
-| Chunking | `rag/vector_store.py`: 800 karakterlik, 150 karakter örtüşen parçalar |
-| Embedding | Ollama üzerinde yerel `bge-m3` |
-| Vektör veritabanı ve indeksleme | ChromaDB (`rag/vector_store.py`) |
-| Metadata ekleme | Kaynak türü, dosya yolu, gönderen, tarih, sayfa, kategori |
-| Routing | Soru takvime mi, bir klasör listesine mi, hangi kaynağa mı ait? (`services/chat.py`, `rag/retriever.py`) |
-| Rewrite | Takip sorularını önceki turla tamamlama, konu taşımayan kalıpları çıkarma |
-| Retrieve (mixed retrieval) | Vektör araması + BM25 anahtar kelime araması + dosya adı eşleştirme |
-| Fusion | Sıralamaların Reciprocal Rank Fusion ile birleştirilmesi (`rag/hybrid.py`) |
-| Rerank | `BAAI/bge-reranker-v2-m3` cross-encoder (`rag/reranker.py`) |
-| Read / Predict | `qwen2.5:7b`, yalnızca bulunan parçalara dayanarak cevaplar (`rag/engine.py`) |
-| Memory | Sohbet geçmişi (`core/chat_store.py`) |
-| Kaynakça denetimi | Cevaptaki her `[n]` işareti kaynak metinle karşılaştırılır, desteklemeyen kaynak atılır (`rag/citations.py`) |
-| İçerik filtresi | Şifre, TCKN, IBAN, kart ve anahtar maskeleme (`core/privacy.py`) |
-| İnsan geri bildirimi | Cevap altındaki beğen / beğenme düğmeleri (`/api/feedback`) |
-| Değerlendirme | recall@k, MRR, mAP, accuracy, LLM judge (`evaluation/rag_eval.py`) |
+| Parçalama | 800 karakterlik, 150 karakter örtüşen parçalar; kaynak türü, dosya yolu, gönderen, tarih ve sayfa bilgisi eklenir |
+| Embedding ve indeks | Ollama üzerinde `bge-m3`, ChromaDB |
+| Routing | Soru takvime mi, klasör listesine mi, hangi kaynağa mı ait? |
+| Rewrite | Takip soruları önceki turla tamamlanır, konu taşımayan kalıplar çıkarılır |
+| Retrieve | Vektör araması, BM25 anahtar kelime araması ve dosya adı eşleştirme birlikte çalışır |
+| Fusion | Sıralamalar ağırlıklı Reciprocal Rank Fusion ile birleştirilir |
+| Rerank | `BAAI/bge-reranker-v2-m3` soru ile parçayı birlikte okuyup puanlar |
+| Read | `qwen2.5:7b` yalnızca seçilen parçalara dayanarak cevaplar |
+| Kaynakça denetimi | Cevap cümleleri kaynak metinle karşılaştırılır, cevabı desteklemeyen kaynak listeden çıkarılır |
 
-`backend/configs/rag.yaml` içinde `rag_mode: naive` yapılırsa yalnızca vektör araması çalışır (Naive RAG:
-retrieve → read). Varsayılan `advanced` düzeni rewrite → retrieve → fusion → rerank → read sırasını izler.
+Çalışan adımlar backend günlüğünde `Arama adımları: ...` satırında görülür. `backend/configs/rag.yaml` içinde
+`rag_mode: naive` seçilirse yalnızca vektör araması çalışır; iki düzen aynı sorularla karşılaştırılabilir.
 
-## Mimari Yapı
+### Ölçüm
+
+`evaluation/rag_eval.py`, kurgusal 21 belge ve elle etiketlenmiş 21 soru üzerinde (k=3):
+
+| Ölçüm | Naive RAG | Advanced RAG |
+| --- | --- | --- |
+| recall@3 | 0,905 | 1,000 |
+| MRR | 0,905 | 1,000 |
+| mAP | 0,905 | 1,000 |
+
+Veri seti küçüktür; sayılar kesin başarı oranını değil, iki düzen arasındaki farkı gösterir.
+`--answers` seçeneği cevap doğruluğunu ve kaynakça isabetini de ölçer.
+
+## Proje Yapısı
 
 ```text
 personal-rag-assistant/
 ├── backend/
 │   ├── src/rag_assistant/
-│   │   ├── api/routers/      # chat, chats, documents, connectors, planner, health
-│   │   ├── services/         # chat, ingestion, sync iş mantığı
-│   │   ├── rag/              # engine, retriever, hybrid, reranker, citations, vector_store
-│   │   ├── connectors/       # base + gmail, drive, outlook, linkedin, desktop, local
-│   │   ├── planner/          # doğal dil görev yöneticisi + hava durumu
-│   │   ├── core/             # settings, logging, privacy, feedback, chat_store
-│   │   ├── schemas/          # Pydantic istek/yanıt modelleri
-│   │   └── main.py           # FastAPI uygulama fabrikası
+│   │   ├── main.py           # FastAPI uygulama fabrikası (create_app)
+│   │   ├── api/routers/      # HTTP uç noktaları
+│   │   ├── services/         # Sohbet akışı, belge indeksleme, senkron işleri
+│   │   ├── rag/              # Arama, cevap üretimi ve kaynakça denetimi
+│   │   ├── connectors/       # Gmail, Drive, Outlook, LinkedIn, masaüstü, yerel dosya
+│   │   ├── planner/          # Doğal dil görev yönetimi ve hava durumu
+│   │   ├── core/             # Ayarlar, loglama, maskeleme, sohbet geçmişi
+│   │   └── schemas/          # Pydantic istek/yanıt modelleri
 │   ├── configs/              # rag.yaml, llm.yaml, prompts.yaml
+│   ├── evaluation/           # Arama/cevap ölçümü ve kural testleri
 │   ├── tests/                # unit/, api/, integration/
-│   ├── evaluation/           # rag_eval.py (arama + cevap), run_eval.py (kurallar)
 │   ├── Dockerfile
 │   └── pyproject.toml
 ├── frontend/src/
 │   ├── app/                  # Next.js App Router
 │   ├── features/             # assistant, chat, connectors, documents, planner
-│   ├── components/ui/        # Paylaşılan UI bileşenleri
+│   ├── components/ui/        # Paylaşılan arayüz bileşenleri
 │   └── lib/                  # API istemcisi, tipler, sohbet geçmişi
-├── docs/                     # MkDocs dokümantasyonu + Mermaid diyagramları
-├── .github/workflows/ci.yaml # GitHub Actions CI
-├── docker-compose.yaml
-├── mkdocs.yml
-├── tasks.py                  # Invoke otomasyon görevleri
-└── .pre-commit-config.yaml
+├── docs/                     # MkDocs dokümantasyonu
+├── scripts/baslat.ps1        # Windows başlatma betiği
+├── Asistani-Baslat.bat       # Tek tıkla açılış
+├── tasks.py                  # Geliştirici komutları (Invoke)
+└── docker-compose.yaml
 ```
+
+`backend/src/rag_assistant/rag/` içindeki modüller:
+
+| Modül | Sorumluluğu |
+| --- | --- |
+| `query_analysis.py` | Soruyu `QueryPlan` nesnesine çevirir: kaynak, tarih, konu, adet, gösterim niyeti (routing + rewrite) |
+| `retriever.py` | Arama hattını yürütür: aday toplama, fusion, rerank ve özel yollar |
+| `vector_store.py` | Parçalama, embedding ve ChromaDB erişimi |
+| `hybrid.py` | Türkçe kök biçimli BM25 indeksi ve Reciprocal Rank Fusion |
+| `reranker.py` | Cross-encoder ile yeniden sıralama |
+| `matching.py`, `mail_selection.py`, `transactions.py` | Dosya adı eşleştirme, önemli e-posta seçimi, sipariş/fatura kayıtları |
+| `temporal.py` | "geçen hafta", "mart ayında" gibi ifadeleri tarih aralığına çevirir |
+| `context.py`, `passages.py`, `tables.py` | Bulunan parçayı okunacak bölüme genişletir, bağlam bütçesini uygular |
+| `sources.py`, `citations.py` | Kaynakça kayıtları ve cevap–kaynak denetimi |
+| `engine.py`, `prompts.py`, `listing.py` | Cevap üretimi, token akışı ve model gerektirmeyen listeler |
+
+Ayrıntılar: [mimari](docs/architecture.md) · [bağlayıcılar](docs/connectors.md) ·
+[gizlilik](docs/privacy-and-security.md) · [değerlendirme](docs/evaluation-and-observability.md)
 
 ## Kurulum ve Çalıştırma
 
@@ -117,6 +156,7 @@ personal-rag-assistant/
   ollama pull bge-m3
   ```
   > **Not:** Varsayılan sohbet modeli `qwen2.5:7b` (e-posta sorularında `qwen2.5:3b`'den belirgin daha isabetli).
+  > Yeniden sıralama modeli (`BAAI/bge-reranker-v2-m3`) ilk çalıştırmada Hugging Face'ten indirilir.
   > Ekran kartın zayıfsa veya hız önemliyse `backend/configs/llm.yaml` içinde `llm_model: qwen2.5:3b` yapabilirsin.
 
 ### 2. Backend (FastAPI · Port `8010`)

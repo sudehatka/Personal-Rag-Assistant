@@ -2,10 +2,10 @@
 
 Personal RAG Assistant, **"önce gizlilik (privacy-by-design)"** ilkesiyle tasarlanmıştır.
 
-## 1. Sıfır Bulut LLM Garantisi
+## 1. Yerel Model Kullanımı
 
-- Tüm soru-cevap ve vektörleştirme işlemleri yalnızca yerel makinede çalışan **Ollama** (`http://localhost:11434`) ve yerel **ChromaDB** (`backend/chroma_db/`) üzerinde gerçekleşir.
-- Hiçbir belge içeriği veya sohbet geçmişi OpenAI, Anthropic veya başka bir üçüncü parti yapay zeka servisine gönderilmez.
+- Tüm soru-cevap ve vektörleştirme işlemleri yalnızca yerel makinede çalışan **Ollama** (`http://localhost:11434`) ve yerel **ChromaDB** (varsayılan dizin `backend/chroma_db/`) üzerinde gerçekleşir.
+- Hiçbir belge içeriği veya sohbet geçmişi üçüncü parti bir yapay zeka servisine gönderilmez.
 
 ## 2. İndeksleme Öncesi Hassas Veri Maskeleme (PII Redaction)
 

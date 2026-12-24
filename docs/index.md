@@ -1,15 +1,15 @@
 # Personal RAG Assistant
 
-**Personal RAG Assistant**, tüm kişisel belge, e-posta, bulut dosyası ve günlük planlarınızı **%100 yerel** çalışan LLM ve vektör veritabanı üzerinde sorgulamanızı sağlayan modern bir **Retrieval-Augmented Generation (RAG)** uygulamasıdır.
+**Personal RAG Assistant**, tüm kişisel belge, e-posta, bulut dosyası ve günlük planlarınızı yerel çalışan bir LLM ve vektör veritabanı üzerinde sorgulamanızı sağlayan bir **Retrieval-Augmented Generation (RAG)** uygulamasıdır.
 
 ## Temel Özellikler
 
 - **Tamamen Yerel Yapay Zeka:** Ollama üzerinde çalışan `qwen2.5:7b` (sohbet) ve `bge-m3` (çok dilli gömme) modelleriyle verileriniz dış bulut LLM servislerine gönderilmez.
-- **Gerçek Zamanlı Token Akışı (SSE):** Cevaplar üretilirken kelime kelime akar; düşük TTFT (Time-to-First-Token) için başlangıçta GPU ön ısıtması (prewarm) yapılır.
+- **Token akışı (NDJSON):** Cevaplar üretilirken kelime kelime akar; düşük TTFT (Time-to-First-Token) için başlangıçta GPU ön ısıtması (prewarm) yapılır.
 - **Çoklu Veri Bağlayıcıları:** Yerel dosyalar (PDF, DOCX, PPTX, XLSX, CSV, TXT, MD), canlı Masaüstü klasör izleyici, Gmail, Google Drive, Outlook ve LinkedIn arşivi.
 - **Gizlilik Katmanı:** İndeksleme öncesi T.C. Kimlik No (checksum doğrulamalı), IBAN (mod-97), kredi kartı (Luhn), API anahtarı, PEM özel anahtar ve OTP/doğrulama e-postaları otomatik maskelenir veya filtrelenir.
 - **Doğal Dil Planlayıcı:** Sohbetten doğrudan görev ekleme, listeleme ve tamamlama (*"yarın saat 15:00'te doktora gitmem lazım"*).
-- **Üretim Seviyesi Mühendislik:** YAML konfigürasyon yönetimi, recall / MRR / mAP değerlendirmesi, Pytest + Ruff + Pre-commit + GitHub Actions CI ve Docker Compose desteği.
+- **Geliştirme altyapısı:** YAML konfigürasyon yönetimi, recall / MRR / mAP değerlendirmesi, Pytest + Ruff + Pre-commit + GitHub Actions CI ve Docker Compose desteği.
 
 ## Hızlı Başlangıç
 

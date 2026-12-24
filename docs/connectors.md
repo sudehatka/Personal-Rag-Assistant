@@ -10,7 +10,7 @@ Tüm veri kaynakları `rag_assistant.connectors.base.BaseConnector` soyut arayü
 | **DesktopWatcher** | Canlı klasör izleme | Tüm yerel belge formatları | `seen_files.json` önbellek, SSE canlı bildirim |
 | **GmailConnector** | Google Gmail API | E-posta konu, gönderen, gövde | Salt-okunur (`gmail.readonly`), OTP atlama, PII maskeleme, hız sınırlama retry |
 | **GoogleDriveConnector** | Google Drive API | Docs, Sheets, Slides, PDF, DOCX, PPTX, XLSX | Salt-okunur (`drive.readonly`), diske yazmadan **RAM'de** ayrıştırma, PII maskeleme |
-| **OutlookConnector** | Microsoft Graph | Outlook e-postaları (`Mail.Read`) | MSAL Device Code Flow, PII maskeleme, `$search` filtreleme |
+| **OutlookConnector** | Microsoft Graph | Outlook e-postaları (`Mail.Read`) | MSAL Device Code Flow (`outlook_auth.py`), PII maskeleme, `$search` filtreleme |
 | **LinkedInConnector** | Veri dışa aktarımı | `.zip` arşivi veya `.csv` dosyaları | Tamamen çevrimdışı ayrıştırma |
 
 ## Masaüstü Otomatik İzleme
