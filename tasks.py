@@ -1,4 +1,4 @@
-"""Proje otomasyon gorevleri (Invoke: `inv test`, `inv lint`, `inv backend`, `inv frontend`, `inv eval`)."""
+"""Proje otomasyon görevleri (Invoke: `inv test`, `inv lint`, `inv backend`, `inv frontend`, `inv eval`)."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def _py() -> str:
 
 @task
 def backend(ctx, port: int = 8010, reload: bool = True):
-    """FastAPI backend sunucusunu baslatir."""
+    """FastAPI backend sunucusunu başlatır."""
     flag = " --reload" if reload else ""
     with ctx.cd(str(BACKEND_DIR)):
         ctx.run(f'"{_py()}" -m uvicorn rag_assistant.main:app --host 127.0.0.1 --port {port}{flag}')
@@ -31,14 +31,14 @@ def backend(ctx, port: int = 8010, reload: bool = True):
 
 @task
 def frontend(ctx):
-    """Next.js frontend gelistirme sunucusunu baslatir."""
+    """Next.js frontend geliştirme sunucusunu başlatır."""
     with ctx.cd(str(FRONTEND_DIR)):
         ctx.run("npm run dev")
 
 
 @task
 def lint(ctx):
-    """Backend Ruff + Frontend ESLint ve TypeScript kontrollerini calistirir."""
+    """Backend Ruff + Frontend ESLint ve TypeScript kontrollerini çalıştırır."""
     with ctx.cd(str(BACKEND_DIR)):
         ctx.run(f'"{_py()}" -m ruff check src tests evaluation')
     with ctx.cd(str(FRONTEND_DIR)):
@@ -48,7 +48,7 @@ def lint(ctx):
 
 @task
 def format(ctx):
-    """Backend Python dosyalarini Ruff ile bicimlendirir."""
+    """Backend Python dosyalarını Ruff ile biçimlendirir."""
     with ctx.cd(str(BACKEND_DIR)):
         ctx.run(f'"{_py()}" -m ruff check --fix src tests evaluation')
         ctx.run(f'"{_py()}" -m ruff format src tests evaluation')
@@ -56,14 +56,14 @@ def format(ctx):
 
 @task
 def test(ctx):
-    """Backend pytest test paketini calistirir."""
+    """Backend pytest test paketini çalıştırır."""
     with ctx.cd(str(BACKEND_DIR)):
         ctx.run(f'"{_py()}" -m pytest')
 
 
 @task
 def eval(ctx, answers: bool = False):
-    """RAG degerlendirme setini calistirir."""
+    """RAG değerlendirme setini çalıştırır."""
     flag = " --answers" if answers else ""
     with ctx.cd(str(BACKEND_DIR)):
         ctx.run(f'"{_py()}" evaluation/run_eval.py')
@@ -72,13 +72,13 @@ def eval(ctx, answers: bool = False):
 
 @task
 def docker_up(ctx):
-    """Docker Compose ile tum servisleri baslatir."""
+    """Docker Compose ile tüm servisleri başlatır."""
     with ctx.cd(str(ROOT)):
         ctx.run("docker compose up --build")
 
 
 @task
 def docs(ctx, port: int = 8008):
-    """MkDocs dokumantasyonunu yerel olarak sunar."""
+    """MkDocs dokümantasyonunu yerel olarak sunar."""
     with ctx.cd(str(ROOT)):
         ctx.run(f'"{_py()}" -m mkdocs serve -a 127.0.0.1:{port}')

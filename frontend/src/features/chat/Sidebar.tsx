@@ -114,7 +114,7 @@ function SidebarContent({
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden px-3 py-4">
-      {/* Yeni Sohbet Butonu (Gemini stili) */}
+      {/* Yeni Sohbet Butonu */}
       <button
         type="button"
         onClick={() => {

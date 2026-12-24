@@ -1,6 +1,6 @@
 ﻿# Kişisel Asistan'ı başlatır: Ollama, arka uç (8010) ve arayüz (3010).
 $ErrorActionPreference = "Stop"
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = Split-Path -Parent $PSScriptRoot
 $backend = Join-Path $root "backend"
 $frontend = Join-Path $root "frontend"
 $logs = Join-Path $env:TEMP "kisisel-asistan"

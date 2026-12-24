@@ -42,8 +42,8 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # Opsiyonel: Host makinedeki yerel Ollama yerine container icinde calistirmak icin
-  # `docker compose --profile ollama up -d` kullanilabilir.
+  # Opsiyonel: Host makinedeki yerel Ollama yerine container içinde çalıştırmak için
+  # `docker compose --profile ollama up -d` kullanılabilir.
   ollama:
     image: ollama/ollama:latest
     container_name: rag-assistant-ollama

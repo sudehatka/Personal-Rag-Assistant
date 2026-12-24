@@ -1,4 +1,4 @@
-# RAG indeksleme, bolumleme (chunking) ve getirme (retrieval) ayarlari
+# RAG indeksleme, bölümleme (chunking) ve getirme (retrieval) ayarları
 collection_name: personal_rag_knowledge
 chunk_size: 800
 chunk_overlap: 150
@@ -7,8 +7,8 @@ general_retrieval_k: 4
 doc_hint_retrieval_k: 5
 default_max_distance: 0.88
 broad_max_distance: 1.12
-# Advanced RAG: mixed retrieval (vektor + anahtar kelime) -> fusion -> rerank
-# "naive" yapilirsa yalnizca vektor aramasi calisir (karsilastirma icin)
+# Advanced RAG: mixed retrieval (vektör + anahtar kelime) -> fusion -> rerank
+# "naive" yapılırsa yalnızca vektör araması çalışır (karşılaştırma icin)
 rag_mode: advanced
 rerank_enabled: true
 rerank_model: BAAI/bge-reranker-v2-m3
@@ -19,7 +19,7 @@ max_context_chars_per_chunk: 900
 history_max_messages: 8
 default_category: genel
 
-# Desteklenen dosya uzantilari ve boyut limitleri
+# Desteklenen dosya uzantıları ve boyut limitleri
 allowed_extensions:
   - .pdf
   - .txt
