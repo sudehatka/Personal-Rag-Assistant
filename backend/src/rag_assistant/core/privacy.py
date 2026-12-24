@@ -110,7 +110,7 @@ _INLINE_SECRET_RE = re.compile(
     r"verification\s+code|security\s+code|otp)\s*[:=]\s*)([^\s,;]{4,})"
 )
 
-# Kullanicinin kendine yazdigi notlardaki bicimler: "sifre -> abc123", "e devlet ->Abc123!"
+# Kullanıcının kendine yazdığı notlardaki biçimler: "şifre -> abc123", "e devlet ->Abc123!"
 _ARROW_SECRET_RE = re.compile(
     r"(?i)((?:şifre\w*|sifre\w*|parola\w*|password|pass|pw|pin)\s*(?:-+>|=+>|→|=|:|\bis\b)\s*)"
     r"(?!\[GİZLİ)([^\s,;]{4,})"

@@ -15,14 +15,14 @@ from rag_assistant.core.activity import wait_until_idle
 from rag_assistant.core.settings import Settings, settings
 from rag_assistant.schemas import SourcesResponse, SourceSummary
 
-# SQLite tek sorguda sinirli sayida degisken kabul eder: ~32 bin parcayi asan bir koleksiyonda
-# limitsiz `get()` "too many SQL variables" hatasiyla coker. Bu yuzden her okuma sayfalanir.
+# SQLite tek sorguda sınırlı sayıda değişken kabul eder: ~32 bin parçayı aşan bir koleksiyonda
+# limitsiz `get()` "too many SQL variables" hatasıyla çöker. Bu yüzden her okuma sayfalanır.
 _PAGE_SIZE = 5000
 _DELETE_BATCH = 500
 
 
 def _merge_overlapping(parts: list[str]) -> str:
-    """Ardisik parcalarin ortusen (chunk_overlap) kisimlarini tekrar etmeden birlestirir."""
+    """Ardışık parçaların örtüşen (chunk_overlap) kısımlarını tekrar etmeden birleştirir."""
     merged = ""
     for raw in parts:
         part = raw.strip()
@@ -64,7 +64,7 @@ class VectorStoreManager:
     def _get_paged(
         self, *, where: dict[str, Any] | None = None, include: list[str] | None = None
     ) -> dict[str, list[Any]]:
-        """Koleksiyonu sayfa sayfa okuyup tek sonuc olarak doner (buyuk indekslerde guvenli)."""
+        """Koleksiyonu sayfa sayfa okuyup tek sonuç olarak döner (büyük indekslerde güvenli)."""
         fields = include or []
         merged: dict[str, list[Any]] = {"ids": [], **{name: [] for name in fields}}
         offset = 0
@@ -87,7 +87,7 @@ class VectorStoreManager:
 
     @property
     def corpus_version(self) -> int:
-        """Indeks degistiginde artan surum sayaci (hibrit arama onbellegi icin)."""
+        """İndeks değiştiğinde artan sürüm sayacı (hibrit arama önbelleği için)."""
         return self._corpus_version
 
     def _bump_version(self) -> None:
@@ -119,7 +119,7 @@ class VectorStoreManager:
     def _prepare_chunks(
         self, documents: list[Document], content_hash: str
     ) -> tuple[list[Document], list[str]]:
-        """Dokumanlari parcalar; standart metadata ve kararli parca kimlikleri uretir."""
+        """Dokümanları parçalar; standart metadata ve kararlı parça kimlikleri üretir."""
         chunks = self._splitter.split_documents(documents)
         ids: list[str] = []
         sanitized_chunks: list[Document] = []
@@ -152,10 +152,10 @@ class VectorStoreManager:
         return sanitized_chunks, ids
 
     def existing_content_hashes(self, hashes: list[str]) -> set[str]:
-        """Verilen ozetlerden veritabaninda zaten bulunanlari tek sorguda doner."""
+        """Verilen özetlerden veritabanında zaten bulunanları tek sorguda döner."""
         cleaned = [h for h in {h for h in hashes if h}]
         found: set[str] = set()
-        # Chroma/SQLite degisken limitine takilmamak icin parcali sorgula
+        # Chroma/SQLite değişken limitine takılmamak için parçalı sorgula
         for start in range(0, len(cleaned), 200):
             part = cleaned[start : start + 200]
             raw = self.store._collection.get(
@@ -189,9 +189,9 @@ class VectorStoreManager:
         return True, len(sanitized_chunks)
 
     def _embed_and_store(self, chunks: list[Document], ids: list[str], batch: int = 16) -> None:
-        """Buyuk dosyalari kucuk partilerle vektorlestirir, hepsi hazir olunca birlikte yazar.
+        """Büyük dosyaları küçük partilerle vektörleştirir, hepsi hazır olunca birlikte yazar.
 
-        Boylece arada sorulan soru beklemez ve yarida kesilen dosya eksik kaydedilmez.
+        Böylece arada sorulan soru beklemez ve yarıda kesilen dosya eksik kaydedilmez.
         """
         if len(chunks) <= batch:
             self.store.add_documents(documents=chunks, ids=ids)
@@ -213,9 +213,9 @@ class VectorStoreManager:
     def add_document_groups(
         self, groups: list[list[Document]], *, embed_batch_size: int = 16
     ) -> tuple[int, int, int]:
-        """Birden fazla kaynagi (mail/belge) tek seferde, toplu embedding ile indeksler.
+        """Birden fazla kaynağı (mail/belge) tek seferde, toplu embedding ile indeksler.
 
-        Her grup tek bir kaynaga (ayni content_hash) ait dokumanlardir.
+        Her grup tek bir kaynağa (aynı content_hash) ait dokümanlardır.
 
         Returns:
             (indexed_sources, chunks_added, duplicate_sources)
@@ -372,7 +372,7 @@ class VectorStoreManager:
         return len(ids)
 
     def get_existing_metadata_values(self, source_type: str, key: str) -> set[str]:
-        """Belirli source_type icinde daha once indekslenmis metadata kimliklerini doner."""
+        """Belirli source_type içinde daha önce indekslenmiş metadata kimliklerini döner."""
         wanted = source_type.strip()
         values = {
             str(doc.metadata.get(key) or "").strip()
@@ -382,7 +382,7 @@ class VectorStoreManager:
         return values - {""}
 
     def get_source_content(self, content_hash: str) -> dict[str, Any] | None:
-        """Bir content_hash'e ait tum parcalari chunk_index sirasiyla birlestirip tam metni doner."""
+        """Bir content_hash'e ait tüm parçaları chunk_index sırasıyla birleştirip tam metni döner."""
         normalized = content_hash.strip()
         if not normalized:
             return None
@@ -421,7 +421,7 @@ class VectorStoreManager:
         source_types: list[str] | None = None,
         category: str | None = None,
     ) -> list[Document]:
-        """Hibrit BM25 ve tarih sirali arama icin filtrelenmis tum parcalari doner."""
+        """Hibrit BM25 ve tarih sıralı arama için filtrelenmiş tüm parçaları döner."""
         wanted = {t.strip() for t in (source_types or []) if t and t.strip()}
         cat = (category or "").strip()
         return [
@@ -432,7 +432,7 @@ class VectorStoreManager:
         ]
 
     def _load_corpus(self) -> list[Document]:
-        """Tum parcalari bellekte tutar; indeks degisince yalnizca yeni/silinen parcalari isler."""
+        """Tüm parçaları bellekte tutar; indeks değişince yalnızca yeni/silinen parçaları işler."""
         with self._corpus_lock:
             version = self._corpus_version
             if self._corpus_loaded_version == version:
@@ -458,7 +458,7 @@ class VectorStoreManager:
             return list(self._corpus.values())
 
     def _remember_added(self, ids: list[str], chunks: list[Document]) -> None:
-        """Yeni parcalari bellekteki kopyaya da ekler; indeksi bastan okumak gerekmez."""
+        """Yeni parçaları bellekteki kopyaya da ekler; indeksi baştan okumak gerekmez."""
         with self._corpus_lock:
             in_sync = bool(self._corpus) and self._corpus_loaded_version == self._corpus_version
             if in_sync:
@@ -484,7 +484,7 @@ class VectorStoreManager:
                 self._corpus[doc_id] = Document(page_content=str(text), metadata=dict(meta or {}))
 
     def update_source_metadata(self, content_hash: str, fields: dict[str, Any]) -> int:
-        """Bir kaynagin tum parcalarinda verilen metadata alanlarini gunceller."""
+        """Bir kaynağın tüm parçalarında verilen metadata alanlarını günceller."""
         raw = self.store._collection.get(
             where={"content_hash": content_hash}, include=["metadatas"]
         )
@@ -500,7 +500,7 @@ class VectorStoreManager:
         return len(ids)
 
     def _get_sources_snapshot(self) -> dict[str, Any]:
-        """Tum benzersiz kaynaklari surum bazli bellek onbellegiyle doner."""
+        """Tüm benzersiz kaynakları sürüm bazlı bellek önbelleğiyle döner."""
         cached = self._sources_cache
         if cached is not None and cached[0] == self._corpus_version:
             return cached[1]
@@ -563,7 +563,7 @@ class VectorStoreManager:
         offset: int = 0,
         limit: int | None = None,
     ) -> SourcesResponse:
-        """Indekslenmis benzersiz kaynaklari filtreli ve sayfali olarak listeler."""
+        """İndekslenmiş benzersiz kaynakları filtreli ve sayfalı olarak listeler."""
         snap = self._get_sources_snapshot()
         summaries: list[SourceSummary] = snap["summaries"]
 

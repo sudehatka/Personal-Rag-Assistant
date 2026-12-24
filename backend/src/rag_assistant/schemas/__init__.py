@@ -1,4 +1,4 @@
-"""Tum Pydantic API istek ve yanit semalari."""
+"""Tüm Pydantic API istek ve yanıt şemaları."""
 
 from rag_assistant.schemas.chat import (
     ChatHistoryItem,

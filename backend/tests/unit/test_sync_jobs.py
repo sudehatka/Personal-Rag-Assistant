@@ -1,4 +1,4 @@
-"""Toplu indeksleme, sayfali list_sources onbellegi ve arka plan sync isleri testleri."""
+"""Toplu indeksleme, sayfalı list_sources önbelleği ve arka plan sync işleri testleri."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def test_add_document_groups_batches_and_deduplicates(tmp_path) -> None:
         ]
         for i in range(5)
     ]
-    # Ayni batch icinde mukerrer hash ekle
+    # Aynı batch içinde mükerrer hash ekle
     groups.append(
         [
             Document(
@@ -112,7 +112,7 @@ def test_add_document_groups_batches_and_deduplicates(tmp_path) -> None:
     assert dupes == 1
     assert fake_store.add_calls == [3, 2]
 
-    # Tekrar ayni gruplar geldiginde tumu mukerrer sayilmali
+    # Tekrar aynı gruplar geldiğinde tümü mükerrer sayılmalı
     indexed2, chunks2, dupes2 = mgr.add_document_groups(groups[:2], embed_batch_size=3)
     assert indexed2 == 0
     assert chunks2 == 0
@@ -144,7 +144,7 @@ def test_list_sources_uses_cache_and_supports_pagination(tmp_path) -> None:
     filtered = mgr.list_sources(source_type="gmail", q="Fatura", offset=0, limit=10)
     after_calls = fake_store._collection.get_calls
 
-    # Yalnizca ilk cagride Chroma taranmali, sonraki 2 cagri bellek onbelleginden gelmeli
+    # Yalnızca ilk çağrıda Chroma taranmalı, sonraki 2 çağrı bellek önbelleğinden gelmeli
     assert after_calls - before_calls == 1
     assert page1.total_sources == 6
     assert page1.type_counts == {"gmail": 3, "google_drive": 3}

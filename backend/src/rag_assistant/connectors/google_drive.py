@@ -168,7 +168,7 @@ class GoogleDriveConnector(BaseConnector):
     def _download_single_meta(
         self, service: Any, meta: dict[str, Any], max_bytes: int
     ) -> tuple[dict[str, Any] | None, str | None]:
-        """Tekil Drive dosyasini RAM'e indirir; basarisizsa ('unsupported' | 'oversized') doner."""
+        """Tekil Drive dosyasını RAM'e indirir; başarısızsa ('unsupported' | 'oversized') döner."""
         file_id = str(meta.get("id") or "").strip()
         mime_type = str(meta.get("mimeType") or "").strip()
         if not file_id or mime_type not in ALL_SUPPORTED_MIME_TYPES:
@@ -266,7 +266,7 @@ class GoogleDriveConnector(BaseConnector):
         should_cancel: Callable[[], bool] | None = None,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> Iterator[list[list[Document]]]:
-        """Google Drive dosyalarini parti parti RAM'e indirip dosya bazli gruplanmis Document uretir."""
+        """Google Drive dosyalarını parti parti RAM'e indirip dosya bazlı gruplanmış Document üretir."""
         resolved_category = (category or "").strip() or self._settings.GOOGLE_DRIVE_DEFAULT_CATEGORY
         creds = self._auth.get_credentials(required_scope=self._settings.GOOGLE_DRIVE_SCOPE)
         service = build("drive", "v3", credentials=creds, cache_discovery=False)

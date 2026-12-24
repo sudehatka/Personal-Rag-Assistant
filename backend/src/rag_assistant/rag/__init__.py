@@ -1,4 +1,4 @@
-"""RAG motoru, akilli getirici, istem kayit defteri ve ChromaDB vektor deposu."""
+"""RAG motoru, akıllı getirici, istem kayıt defteri ve ChromaDB vektör deposu."""
 
 from rag_assistant.rag.engine import RAGEngine, get_rag_engine
 from rag_assistant.rag.prompts import PromptRegistry, get_prompt_registry

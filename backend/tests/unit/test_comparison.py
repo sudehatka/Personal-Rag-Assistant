@@ -1,6 +1,6 @@
 import pytest
 
-from rag_assistant.rag.retriever import comparison_sides
+from rag_assistant.rag.query_analysis import comparison_sides
 
 
 @pytest.mark.parametrize(

@@ -9,7 +9,9 @@ import pytest
 from langchain_core.documents import Document
 
 from rag_assistant.core.settings import Settings
+from rag_assistant.rag.query_analysis import focus_query, infer_source_types, rewrite_followup_query
 from rag_assistant.rag.retriever import SmartRetriever
+from rag_assistant.rag.sources import extract_sources
 from rag_assistant.schemas import ChatHistoryItem
 
 
@@ -108,7 +110,7 @@ def test_extract_sources_dedupes_by_hash_page_and_chunk() -> None:
     a0_dup = _doc("A", "y", content_hash="h1", chunk_index=0)
     a1 = _doc("A", "z", content_hash="h1", chunk_index=1)
 
-    sources = SmartRetriever.extract_sources([a0, a0_dup, a1])
+    sources = extract_sources([a0, a0_dup, a1])
 
     assert [(s.content_hash, s.chunk_index) for s in sources] == [("h1", 0), ("h1", 1)]
 
@@ -116,7 +118,7 @@ def test_extract_sources_dedupes_by_hash_page_and_chunk() -> None:
 def test_extract_sources_fills_defaults_and_converts_numbers() -> None:
     bare = Document(page_content="x", metadata={"page": "3", "chunk_index": "2"})
 
-    (source,) = SmartRetriever.extract_sources([bare])
+    (source,) = extract_sources([bare])
 
     assert source.source_type == "local_file"
     assert source.category == "genel"
@@ -146,7 +148,7 @@ def test_extract_sources_fills_defaults_and_converts_numbers() -> None:
     ],
 )
 def test_infer_source_types(query: str, explicit: str | None, expected: list[str] | None) -> None:
-    assert SmartRetriever.infer_source_types(query, explicit) == expected
+    assert infer_source_types(query, explicit) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -162,17 +164,17 @@ def _history() -> list[ChatHistoryItem]:
 
 
 def test_rewrite_without_history_returns_query_unchanged() -> None:
-    assert SmartRetriever.rewrite_followup_query("bunu kim atmış?", None) == "bunu kim atmış?"
-    assert SmartRetriever.rewrite_followup_query("bunu kim atmış?", []) == "bunu kim atmış?"
+    assert rewrite_followup_query("bunu kim atmış?", None) == "bunu kim atmış?"
+    assert rewrite_followup_query("bunu kim atmış?", []) == "bunu kim atmış?"
 
 
 def test_rewrite_leaves_long_standalone_questions_alone() -> None:
     query = "geçen hafta gelen faturanın tutarı kaç lira olmuş"
-    assert SmartRetriever.rewrite_followup_query(query, _history()) == query
+    assert rewrite_followup_query(query, _history()) == query
 
 
 def test_rewrite_short_followup_gets_previous_turn_as_context() -> None:
-    rewritten = SmartRetriever.rewrite_followup_query("bunu kim atmış?", _history())
+    rewritten = rewrite_followup_query("bunu kim atmış?", _history())
 
     assert rewritten.startswith("bunu kim atmış? | Bağlam:")
     assert "Kargo mailini göster" in rewritten
@@ -181,13 +183,13 @@ def test_rewrite_short_followup_gets_previous_turn_as_context() -> None:
 
 def test_rewrite_explicit_reference_wins_even_for_long_queries() -> None:
     query = "bu mailin göndereni kimdi ve ne zaman yollamıştı acaba"
-    assert "| Bağlam:" in SmartRetriever.rewrite_followup_query(query, _history())
+    assert "| Bağlam:" in rewrite_followup_query(query, _history())
 
 
 def test_rewrite_truncates_history_context_to_180_chars() -> None:
     history = [ChatHistoryItem(role="user", content="x" * 300)]
 
-    rewritten = SmartRetriever.rewrite_followup_query("bunu ver", history)
+    rewritten = rewrite_followup_query("bunu ver", history)
 
     assert "x" * 180 in rewritten
     assert "x" * 181 not in rewritten
@@ -548,4 +550,4 @@ def test_real_topic_is_still_searched_with_recency(cfg: Settings) -> None:
     ],
 )
 def test_filler_phrases_are_removed_before_searching(query: str, expected: str) -> None:
-    assert SmartRetriever.focus_query(query) == expected
+    assert focus_query(query) == expected

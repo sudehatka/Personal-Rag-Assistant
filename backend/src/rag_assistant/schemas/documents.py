@@ -1,4 +1,4 @@
-"""Belge, kaynak metadata ve indeksleme semalari."""
+"""Belge, kaynak metadata ve indeksleme şemaları."""
 
 from __future__ import annotations
 
@@ -8,27 +8,27 @@ from pydantic import BaseModel, Field
 
 
 class SourceMetadata(BaseModel):
-    """Her dokuman parcasi (chunk) icin standart kaynak metadata semasi."""
+    """Her doküman parçası (chunk) için standart kaynak metadata şeması."""
 
     source_type: str = Field(
         ...,
-        description="Veri kaynagi turu (local_file, desktop, gmail, google_drive, outlook, linkedin)",
+        description="Veri kaynağı türü (local_file, desktop, gmail, google_drive, outlook, linkedin)",
     )
-    category: str = Field(default="genel", description="Icerik kategorisi")
-    filename: str = Field(..., description="Kaynak dosya veya belge adi")
-    upload_date: str = Field(..., description="ISO-8601 UTC yuklenme tarihi")
-    content_hash: str = Field(..., description="Icerigin SHA-256 ozeti")
-    page: int | None = Field(default=None, description="Varsa sayfa veya slayt numarasi")
-    chunk_index: int | None = Field(default=None, description="Belge icindeki parca sirasi")
-    title: str | None = Field(default=None, description="Ekranda gosterilecek okunur baslik")
-    sender: str | None = Field(default=None, description="E-postanin gondereni")
-    location: str | None = Field(default=None, description="Yerel dosyanin tam yolu veya klasoru")
-    url: str | None = Field(default=None, description="Kaynagin Gmail / Drive baglantisi")
-    snippet: str | None = Field(default=None, description="Cevabin dayandigi metin parcasi")
+    category: str = Field(default="genel", description="İçerik kategorisi")
+    filename: str = Field(..., description="Kaynak dosya veya belge adı")
+    upload_date: str = Field(..., description="ISO-8601 UTC yüklenme tarihi")
+    content_hash: str = Field(..., description="İçeriğin SHA-256 özeti")
+    page: int | None = Field(default=None, description="Varsa sayfa veya slayt numarası")
+    chunk_index: int | None = Field(default=None, description="Belge içindeki parça sırası")
+    title: str | None = Field(default=None, description="Ekranda gösterilecek okunur başlık")
+    sender: str | None = Field(default=None, description="E-postanın göndereni")
+    location: str | None = Field(default=None, description="Yerel dosyanın tam yolu veya klasörü")
+    url: str | None = Field(default=None, description="Kaynağın Gmail / Drive bağlantısı")
+    snippet: str | None = Field(default=None, description="Cevabın dayandığı metin parçası")
 
 
 class UploadResponse(BaseModel):
-    """Dosya yukleme ve indeksleme yaniti."""
+    """Dosya yükleme ve indeksleme yanıtı."""
 
     status: Literal["indexed", "duplicate"]
     message: str
@@ -41,7 +41,7 @@ class UploadResponse(BaseModel):
 
 
 class SourceSummary(BaseModel):
-    """Veritabaninda indekslenmis benzersiz bir kaynagin ozeti."""
+    """Veritabanında indekslenmiş benzersiz bir kaynağın özeti."""
 
     source_type: str
     category: str
@@ -52,7 +52,7 @@ class SourceSummary(BaseModel):
 
 
 class SourcesResponse(BaseModel):
-    """Indekslenmis kaynaklarin (sayfalanabilir) ozet listesi."""
+    """İndekslenmiş kaynakların (sayfalanabilir) özet listesi."""
 
     total_sources: int
     total_chunks: int
@@ -66,13 +66,13 @@ class SourcesResponse(BaseModel):
 
 
 class SourceCategoryUpdateRequest(BaseModel):
-    """Mevcut bir kaynagin kategori bilgisini guncelleme istegi."""
+    """Mevcut bir kaynağın kategori bilgisini güncelleme isteği."""
 
-    category: str = Field(..., min_length=1, max_length=60, description="Yeni kategori adi")
+    category: str = Field(..., min_length=1, max_length=60, description="Yeni kategori adı")
 
 
 class SourceCategoryUpdateResponse(BaseModel):
-    """Kaynak kategori guncelleme sonucu."""
+    """Kaynak kategori güncelleme sonucu."""
 
     content_hash: str
     category: str
@@ -89,7 +89,7 @@ class SourceDeleteResponse(BaseModel):
 
 
 class SourceContentResponse(BaseModel):
-    """Bir kaynagin (e-posta veya belge) birlestirilmis tam metni."""
+    """Bir kaynağın (e-posta veya belge) birleştirilmiş tam metni."""
 
     content_hash: str
     filename: str

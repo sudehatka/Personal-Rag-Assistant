@@ -41,14 +41,14 @@ _IGNORED_DIR_NAMES = {
     "venv",
     ".next",
     "$recycle.bin",
-    # Derleme ciktilari: kullanici belgesi degil, arama sonuclarini kirletir
+    # Derleme çıktıları: kullanıcı belgesi değil, arama sonuçlarını kirletir
     "bin",
     "obj",
     "dist",
     "build",
     "site-packages",
 }
-# Asistanin kendi kaynak klasoru (ve yedekleri) kullanici belgesi olarak indekslenmez
+# Asistanın kendi kaynak klasörü (ve yedekleri) kullanıcı belgesi olarak indekslenmez
 _OWN_PROJECT_DIR = BACKEND_DIR.parent.name.lower()
 
 

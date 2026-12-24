@@ -1,4 +1,4 @@
-"""Sistem ve Ollama saglik kontrolu semalari."""
+"""Sistem ve Ollama sağlık kontrolü şemaları."""
 
 from __future__ import annotations
 
@@ -25,4 +25,4 @@ class HealthResponse(BaseModel):
     ollama: OllamaHealthStatus
     vector_store_ready: bool
     indexed_chunks: int
-    search_ready: bool = Field(default=False, description="Arama hatti isindi mi")
+    search_ready: bool = Field(default=False, description="Arama hattı ısındı mı")

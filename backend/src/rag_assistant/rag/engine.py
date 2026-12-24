@@ -1,4 +1,4 @@
-"""Sikica kaynaga dayali (strict-grounding) + akisli (streaming) Advanced RAG motoru."""
+"""Sıkıca kaynağa dayalı (strict-grounding) + akışlı (streaming) Advanced RAG motoru."""
 
 from __future__ import annotations
 
@@ -20,8 +20,10 @@ from rag_assistant.core.settings import Settings, settings
 from rag_assistant.rag.citations import NOT_FOUND_REPLY, ground_citations
 from rag_assistant.rag.listing import answer_listing
 from rag_assistant.rag.prompts import PromptRegistry, get_prompt_registry
+from rag_assistant.rag.query_analysis import FOLLOWUP_REF_RE
 from rag_assistant.rag.reranker import get_reranker
-from rag_assistant.rag.retriever import _FOLLOWUP_REF_RE, RetrievalResult, SmartRetriever
+from rag_assistant.rag.retriever import RetrievalResult, SmartRetriever
+from rag_assistant.rag.sources import extract_sources
 from rag_assistant.rag.text_utils import clean_for_reading, display_title, mail_body, mail_preview
 from rag_assistant.rag.vector_store import VectorStoreManager, get_vector_store_manager
 from rag_assistant.schemas import ChatRequest, ChatResponse, SourceMetadata
@@ -68,7 +70,7 @@ def _drop_echoed_question(answer: str) -> str:
 
 
 class RAGEngine:
-    """SmartRetriever, PromptRegistry ve yerel ChatOllama'yi birlestiren cekirdek motor."""
+    """SmartRetriever, PromptRegistry ve yerel ChatOllama'yı birleştiren çekirdek motor."""
 
     def __init__(
         self,
@@ -85,7 +87,7 @@ class RAGEngine:
             vector_store=self._vector_store,
             prompts=self._prompts,
             app_settings=self._settings,
-            # Testlerde sahte depo verildiginde agir model yuklenmez
+            # Testlerde sahte depo verildiğinde ağır model yüklenmez
             reranker=get_reranker() if vector_store_manager is None else None,
         )
         self._lists_real_folders = vector_store_manager is None
@@ -114,7 +116,7 @@ class RAGEngine:
         return instance
 
     def _build_full_dump_reply(self, retrieval: RetrievalResult) -> str | None:
-        """Kullanici 'belgeyi/maili onume dok' dediginde en alakali kaynagin tam metnini doner."""
+        """Kullanıcı 'belgeyi/maili önüme dök' dediğinde en alakalı kaynağın tam metnini döner."""
         if not retrieval.wants_full_dump or not retrieval.sources:
             return None
         if not hasattr(self._vector_store, "get_source_content"):
@@ -170,13 +172,13 @@ class RAGEngine:
 
     @staticmethod
     def _is_conversational_draft_followup(request: ChatRequest) -> bool:
-        """Onceki mesajlarda zaten belge/mail baglami varsa 'buna cevap yaz' gibi istekleri izinli say."""
+        """Önceki mesajlarda zaten belge/mail bağlamı varsa 'buna cevap yaz' gibi istekleri izinli say."""
         return bool(request.history) and bool(_DRAFT_OR_REWRITE_RE.search(request.query))
 
     def prepare_turn(
         self, request: ChatRequest
     ) -> tuple[list[BaseMessage], RetrievalResult, str | None]:
-        """Sorgu icin ilgili belgeleri ceker; kesin yanit (refusal/dump) veya LLM mesaj dizisi doner."""
+        """Sorgu için ilgili belgeleri çeker; kesin yanıt (refusal/dump) veya LLM mesaj dizisi döner."""
         query = request.query.strip()
         if self._lists_real_folders and not request.source_type and not request.category:
             folders = get_desktop_watcher_service().get_status()["folders"]
@@ -197,7 +199,7 @@ class RAGEngine:
             history=request.history,
         )
 
-        # 1) Tam belge/mail dokumu istendiyse direkt eksiksiz metni goster
+        # 1) Tam belge/mail dökümü istendiyse direkt eksiksiz metni göster
         dump_reply = self._build_full_dump_reply(retrieval)
         if dump_reply is not None:
             retrieval.sources = retrieval.sources[:1]
@@ -207,8 +209,8 @@ class RAGEngine:
         if list_reply is not None:
             return [], retrieval, list_reply
 
-        # 2) Sikica kaynaga bagli RAG: small-talk ve gecmise dayali taslak yazimi haricinde
-        # belge bulunamazsa uydurmak yerine acikca reddet!
+        # 2) Sıkıca kaynağa bağlı RAG: small-talk ve geçmişe dayalı taslak yazımı haricinde
+        # belge bulunamazsa uydurmak yerine açıkça reddet!
         if (
             not retrieval.documents
             and not retrieval.skipped_small_talk
@@ -221,11 +223,11 @@ class RAGEngine:
         )
         messages: list[BaseMessage] = [SystemMessage(content=system_prompt)]
 
-        # Kural 9: Bagimsiz yeni belge/e-posta sorularina onceki cevaplari tasima;
-        # yalnizca acik takip sorusu, taslak yazimi veya small-talk durumunda gecmisi dahil et.
+        # Kural 9: Bağımsız yeni belge/e-posta sorularına önceki cevapları taşıma;
+        # yalnızca açık takip sorusu, taslak yazımı veya small-talk durumunda geçmişi dahil et.
         include_history = (
             not retrieval.documents
-            or bool(_FOLLOWUP_REF_RE.search(query))
+            or bool(FOLLOWUP_REF_RE.search(query))
             or self._is_conversational_draft_followup(request)
         )
         if include_history:
@@ -263,17 +265,17 @@ class RAGEngine:
         return messages, retrieval, None
 
     # ------------------------------------------------------------------
-    # answer / stream_answer / astream_answer'in paylastigi yardimcilar
+    # answer / stream_answer / astream_answer'in paylaştığı yardımcılar
     # ------------------------------------------------------------------
 
     def _resolve_llm(self, request: ChatRequest) -> tuple[str, Any]:
-        """Istekteki model adini (bos ise varsayilani) cozer ve ilgili LLM'i doner."""
+        """İstekteki model adını (boş ise varsayılanı) çözer ve ilgili LLM'i döner."""
         model_name = (request.model or "").strip() or self._settings.LLM_MODEL
         return model_name, self._get_or_create_llm(model_name)
 
     @staticmethod
     def _meta_event(retrieval: RetrievalResult) -> dict[str, Any]:
-        """Akisin ilk olayi: kaynaklar, parca sayisi ve uygulanan filtreler."""
+        """Akışın ilk olayı: kaynaklar, parça sayısı ve uygulanan filtreler."""
         return {
             "type": "meta",
             "sources": [s.model_dump() for s in retrieval.sources],
@@ -285,7 +287,7 @@ class RAGEngine:
 
     @staticmethod
     def _direct_reply_events(direct_reply: str) -> list[dict[str, Any]]:
-        """LLM'siz (ret / tam dokum) yanit icin token + done olaylari."""
+        """LLM'siz (ret / tam döküm) yanıt için token + done olayları."""
         return [{"type": "token", "content": direct_reply}, {"type": "done"}]
 
     @staticmethod
@@ -304,7 +306,7 @@ class RAGEngine:
         text, used = ground_citations(
             _drop_echoed_question(answer), retrieval.documents, self._retriever.meaning_scorer()
         )
-        return text, SmartRetriever.extract_sources([retrieval.documents[i] for i in used])
+        return text, extract_sources([retrieval.documents[i] for i in used])
 
     def _final_event(self, answer: str, retrieval: RetrievalResult) -> dict[str, Any] | None:
         """Akış bittiğinde denetlenmiş metni ve kaynakçayı arayüze bildirir."""
@@ -314,7 +316,7 @@ class RAGEngine:
         return {"type": "final", "content": text, "sources": [s.model_dump() for s in sources]}
 
     def answer(self, request: ChatRequest) -> ChatResponse:
-        """Tam yaniti senkron olarak uretir (/api/chat)."""
+        """Tam yanıtı senkron olarak üretir (/api/chat)."""
         t0 = time.perf_counter()
         messages, retrieval, direct_reply = self.prepare_turn(request)
         if direct_reply is not None:
@@ -333,7 +335,7 @@ class RAGEngine:
         )
 
     def stream_answer(self, request: ChatRequest) -> Iterator[dict[str, Any]]:
-        """Senkron akisli yanit uretir."""
+        """Senkron akışlı yanıt üretir."""
         messages, retrieval, direct_reply = self.prepare_turn(request)
         yield self._meta_event(retrieval)
         if direct_reply is not None:
@@ -362,7 +364,7 @@ class RAGEngine:
         yield {"type": "done"}
 
     async def astream_answer(self, request: ChatRequest) -> AsyncIterator[dict[str, Any]]:
-        """Asenkron, sifir tamponlu (zero-buffering) token akisi uretir."""
+        """Asenkron, sıfır tamponlu (zero-buffering) token akışı üretir."""
         messages, retrieval, direct_reply = await run_in_threadpool(self.prepare_turn, request)
         yield self._meta_event(retrieval)
         if direct_reply is not None:
@@ -394,5 +396,5 @@ class RAGEngine:
 
 @lru_cache
 def get_rag_engine() -> RAGEngine:
-    """Paylasilan RAGEngine tekil ornegini doner."""
+    """Paylaşılan RAGEngine tekil örneğini döner."""
     return RAGEngine()

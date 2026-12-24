@@ -1,4 +1,4 @@
-"""YAML yapilandirma, PromptRegistry, SmartRetriever ve ChatHistoryStore birim testleri."""
+"""YAML yapılandırma, PromptRegistry, SmartRetriever ve ChatHistoryStore birim testleri."""
 
 from __future__ import annotations
 

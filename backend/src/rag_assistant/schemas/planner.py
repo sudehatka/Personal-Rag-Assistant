@@ -1,4 +1,4 @@
-"""Planlayici (yapilacaklar + hava durumu) semalari."""
+"""Planlayıcı (yapılacaklar + hava durumu) şemaları."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ class PlannerTask(BaseModel):
     id: str
     title: str
     scope: TaskScope = "day"
-    date: str = Field(description="Gunluk: tarih, haftalik: pazartesi, aylik: ayin ilk gunu")
-    start_time: str | None = Field(default=None, description="HH:MM baslangic saati")
-    end_time: str | None = Field(default=None, description="HH:MM bitis saati")
+    date: str = Field(description="Günlük: tarih, haftalık: pazartesi, aylık: ayın ilk günü")
+    start_time: str | None = Field(default=None, description="HH:MM başlangıç saati")
+    end_time: str | None = Field(default=None, description="HH:MM bitiş saati")
     all_day: bool = True
     color: EventColor = "indigo"
     notes: str = ""

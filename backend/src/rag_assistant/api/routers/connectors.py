@@ -1,4 +1,4 @@
-"""Tum harici veri kaynagi baglayicilari (LinkedIn, Outlook, Google, Gmail, Drive, Desktop) router'i."""
+"""Tüm harici veri kaynağı bağlayıcıları (LinkedIn, Outlook, Google, Gmail, Drive, Desktop) router'ı."""
 
 from __future__ import annotations
 
@@ -100,7 +100,7 @@ def _render_oauth_callback_html(success: bool, message: str) -> str:
 
 
 @router.post(
-    "/linkedin/upload", response_model=UploadResponse, summary="LinkedIn ZIP/CSV arsivini yukle"
+    "/linkedin/upload", response_model=UploadResponse, summary="LinkedIn ZIP/CSV arşivini yükle"
 )
 async def upload_linkedin_archive(
     file: UploadFile = File(...),
@@ -127,7 +127,7 @@ async def outlook_auth_start(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("Outlook Device Code hatasi: %s", exc)
+        logger.exception("Outlook Device Code hatası: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Microsoft kimlik doğrulaması başlatılamadı: {exc}",
@@ -163,7 +163,7 @@ async def google_auth_start(
     except FileNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("Google OAuth baslatilamadi: %s", type(exc).__name__)
+        logger.exception("Google OAuth başlatılamadı: %s", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Google yetkilendirmesi başlatılamadı: {exc}",
@@ -303,7 +303,7 @@ async def desktop_events() -> StreamingResponse:
     )
 
 
-# --- Arka Plan Toplu Senkronizasyon Isleri (Gmail / Outlook / Google Drive) ---
+# --- Arka Plan Toplu Senkronizasyon İşleri (Gmail / Outlook / Google Drive) ---
 
 
 @router.post("/jobs/start", response_model=SyncJobState)

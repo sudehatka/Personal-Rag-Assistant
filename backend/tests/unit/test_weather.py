@@ -1,13 +1,13 @@
-"""Open-Meteo ayristirma, 24 saatlik dilimleme, pusula yonu ve gece/gunduz simge testleri."""
+"""Open-Meteo ayrıştırma, 24 saatlik dilimleme, pusula yönü ve gece/gündüz simge testleri."""
 
 from __future__ import annotations
 
 from rag_assistant.planner.weather import (
     describe_code,
-    format_weather_reply,
     parse_open_meteo_response,
     wind_direction_to_compass,
 )
+from rag_assistant.planner.weather_replies import format_weather_reply
 
 
 def _sample_open_meteo_payload() -> dict:
@@ -82,14 +82,14 @@ def test_parse_open_meteo_returns_all_7_days_and_24_hours_from_now() -> None:
     assert resp.uv_index_max == 1.4
     assert resp.observed_at == "22:15"
 
-    # 7 gun eksiksiz
+    # 7 gün eksiksiz
     assert len(resp.days) == 7
     assert resp.days[0].short_date == "6 Ara"
     assert resp.days[0].precipitation_sum_mm == 5.4
     assert resp.days[0].wind_max_kmh == 24
     assert resp.days[6].short_date == "12 Ara"
 
-    # 24 saatlik dilim 22:00'den (current.time saatinden) baslamali
+    # 24 saatlik dilim 22:00'den (current.time saatinden) başlamalı
     assert len(resp.hourly) == 24
     assert resp.hourly[0].hour_label == "Şimdi"
     assert resp.hourly[0].time == "2026-12-06T22:00"

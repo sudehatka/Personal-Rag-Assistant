@@ -1,4 +1,4 @@
-"""Yerel dosya ve LinkedIn arsiv yukleme/indeksleme is mantigi (IngestionService)."""
+"""Yerel dosya ve LinkedIn arşiv yükleme/indeksleme iş mantığı (IngestionService)."""
 
 from __future__ import annotations
 
@@ -19,14 +19,14 @@ logger = logging.getLogger(__name__)
 
 
 def sanitize_filename(filename: str) -> str:
-    """Path traversal riskini onlemek icin dosya adini guvenli hale getirir."""
+    """Path traversal riskini önlemek için dosya adını güvenli hale getirir."""
     base_name = Path(filename).name.strip()
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base_name)
     return cleaned or "uploaded_file"
 
 
 class IngestionService:
-    """Dosya dogrulama, SHA-256 tekrar onleme ve ChromaDB indeksleme orkestratoru."""
+    """Dosya doğrulama, SHA-256 tekrar önleme ve ChromaDB indeksleme orkestratörü."""
 
     def __init__(self, app_settings: Settings = settings) -> None:
         self._settings = app_settings
@@ -109,7 +109,7 @@ class IngestionService:
             ) from exc
         except Exception as exc:
             target_path.unlink(missing_ok=True)
-            logger.exception("Dosya indeksleme hatasi: %s", type(exc).__name__)
+            logger.exception("Dosya indeksleme hatası: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
@@ -226,7 +226,7 @@ class IngestionService:
             ) from exc
         except Exception as exc:
             target_path.unlink(missing_ok=True)
-            logger.exception("LinkedIn arsivi indeksleme hatasi: %s", type(exc).__name__)
+            logger.exception("LinkedIn arşivi indeksleme hatası: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(

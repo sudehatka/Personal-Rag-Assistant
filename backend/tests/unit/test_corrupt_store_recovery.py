@@ -7,7 +7,7 @@ import pytest
 from rag_assistant.core.chat_store import ChatHistoryStore
 from rag_assistant.core.safe_io import quarantine_corrupt_file
 from rag_assistant.core.settings import Settings, settings
-from rag_assistant.planner.tasks import TaskStore
+from rag_assistant.planner.store import TaskStore
 
 
 def test_corrupt_chat_file_is_backed_up_before_being_overwritten(temp_settings: Settings) -> None:

@@ -24,7 +24,7 @@ if str(SRC_DIR) not in sys.path:
 
 from rag_assistant.core.privacy import redact_sensitive_text  # noqa: E402
 from rag_assistant.core.settings import settings  # noqa: E402
-from rag_assistant.planner.tasks import handle_planner_message, parse_add  # noqa: E402
+from rag_assistant.planner.commands import handle_planner_message, parse_add  # noqa: E402
 from rag_assistant.rag.prompts import get_prompt_registry  # noqa: E402
 
 

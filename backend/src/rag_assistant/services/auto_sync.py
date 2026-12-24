@@ -1,8 +1,8 @@
-"""Bagli Gmail / Outlook / Google Drive hesaplarini periyodik olarak arka planda senkronlar.
+"""Bağlı Gmail / Outlook / Google Drive hesaplarını periyodik olarak arka planda senkronlar.
 
-Kisisel asistanin yeni gelen e-posta ve belgeleri kendiliginden bilmesi icin her aralikta
-`SyncJobManager.start_job(source="all")` cagrilir. Yeni ogeler ID bazli tekrar onleme sayesinde
-yalnizca bir kez indekslenir; zaten calisan bir is varsa yenisi baslatilmaz.
+Kişisel asistanın yeni gelen e-posta ve belgeleri kendiliğinden bilmesi için her aralıkta
+`SyncJobManager.start_job(source="all")` çağrılır. Yeni öğeler ID bazlı tekrar önleme sayesinde
+yalnızca bir kez indekslenir; zaten çalışan bir iş varsa yenisi başlatılmaz.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ MIN_INTERVAL_MINUTES = 1
 
 
 class AutoSyncScheduler:
-    """Daemon thread ile belirli aralikta tum bagli kaynaklari senkronlar."""
+    """Daemon thread ile belirli aralıkta tüm bağlı kaynakları senkronlar."""
 
     def __init__(
         self,
@@ -39,10 +39,10 @@ class AutoSyncScheduler:
         return self._manager or get_sync_job_manager()
 
     def tick(self) -> SyncJobState | None:
-        """Bagli kaynak varsa bir 'all' senkron isi baslatir; yoksa hicbir sey yapmaz."""
+        """Bağlı kaynak varsa bir 'all' senkron işi başlatır; yoksa hiçbir şey yapmaz."""
         manager = self._get_manager()
         if not manager.has_connected_sources():
-            logger.debug("Otomatik senkron: bagli hesap yok, atlandi.")
+            logger.debug("Otomatik senkron: bağlı hesap yok, atlandı.")
             return None
         state = manager.start_job(SyncJobStartRequest(source="all"))
         logger.info("Otomatik senkron tetiklendi (is: %s, durum: %s).", state.job_id, state.status)
@@ -52,7 +52,7 @@ class AutoSyncScheduler:
         try:
             self.tick()
         except Exception:
-            # Gecici bir hata (ag, token) dongunun tamamen durmasina yol acmamali.
+            # Geçici bir hata (ağ, token) döngünün tamamen durmasına yol açmamalı.
             logger.warning(
                 "Otomatik senkron turu basarisiz, sonraki aralikta denenecek.", exc_info=True
             )

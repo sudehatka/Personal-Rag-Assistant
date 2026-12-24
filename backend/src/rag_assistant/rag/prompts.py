@@ -1,4 +1,4 @@
-"""YAML tabanli sistem istemleri (configs/prompts.yaml) ve niyet desenleri."""
+"""YAML tabanlı sistem istemleri (configs/prompts.yaml) ve niyet desenleri."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ _FALLBACK_DOC_HINT = (
 
 @dataclass(frozen=True, slots=True)
 class PromptRegistry:
-    """configs/prompts.yaml icinden yuklenen sistem istemleri ve derlenmis regex desenleri."""
+    """configs/prompts.yaml içinden yüklenen sistem istemleri ve derlenmiş regex desenleri."""
 
     general_system: str
     with_docs_system: str
@@ -50,7 +50,7 @@ class PromptRegistry:
 
 @lru_cache
 def get_prompt_registry() -> PromptRegistry:
-    """configs/prompts.yaml dosyasindan onbelleklenmis PromptRegistry yukler."""
+    """configs/prompts.yaml dosyasından önbelleklenmiş PromptRegistry yükler."""
     raw = load_yaml_config("prompts.yaml")
     return PromptRegistry(
         general_system=str(raw.get("general_system") or _FALLBACK_GENERAL).strip(),

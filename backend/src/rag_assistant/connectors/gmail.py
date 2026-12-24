@@ -32,7 +32,7 @@ from rag_assistant.connectors.attachments import (
 )
 from rag_assistant.connectors.base import BaseConnector, ParsedContent, RawRecord
 from rag_assistant.connectors.google_auth import GoogleAuthManager, get_google_auth_manager
-from rag_assistant.connectors.outlook import html_to_clean_text
+from rag_assistant.connectors.html_text import html_to_clean_text
 from rag_assistant.core.privacy import is_security_or_otp_email, redact_sensitive_text
 from rag_assistant.core.settings import Settings, settings
 
@@ -335,7 +335,7 @@ class GmailConnector(BaseConnector):
         should_cancel: Callable[[], bool] | None = None,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> Iterator[list[Document]]:
-        """Gmail gelen kutusu ve bildirimleri parti parti okuyup Document listesi uretir."""
+        """Gmail gelen kutusu ve bildirimleri parti parti okuyup Document listesi üretir."""
         resolved_category = (category or "").strip() or self._settings.GMAIL_DEFAULT_CATEGORY
         creds = self._auth.get_credentials(required_scope=self._settings.GOOGLE_GMAIL_SCOPE)
         service = build("gmail", "v1", credentials=creds, cache_discovery=False)

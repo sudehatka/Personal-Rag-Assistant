@@ -1,4 +1,4 @@
-"""Arka plan akis tabanli toplu senkronizasyon (Gmail, Outlook, Google Drive) yoneticisi."""
+"""Arka plan akış tabanlı toplu senkronizasyon (Gmail, Outlook, Google Drive) yöneticisi."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def _utc_now_iso() -> str:
 
 
 class SyncJobManager:
-    """Buyuk hacimli Gmail/Outlook/Drive cekimlerini artirimli ve iptal edilebilir arka plan isi olarak yurutur."""
+    """Büyük hacimli Gmail/Outlook/Drive çekimlerini artırımlı ve iptal edilebilir arka plan işi olarak yürütür."""
 
     def __init__(
         self,
@@ -105,7 +105,7 @@ class SyncJobManager:
 
     def start_job(self, request: SyncJobStartRequest) -> SyncJobState:
         with self._lock:
-            # Ayni kaynak (veya 'all') zaten calisiyorsa mevcut isi don
+            # Aynı kaynak (veya 'all') zaten çalışıyorsa mevcut işi dön
             for existing in self._jobs.values():
                 if existing["status"] in ("queued", "running") and (
                     existing["source"] == request.source
@@ -147,11 +147,11 @@ class SyncJobManager:
             return SyncJobState(**self._jobs[job_id])
 
     def has_connected_sources(self) -> bool:
-        """En az bir bagli Gmail / Outlook / Google Drive hesabi var mi (otomatik senkron icin)."""
+        """En az bir bağlı Gmail / Outlook / Google Drive hesabı var mı (otomatik senkron için)."""
         return bool(self._resolve_sources_for_all())
 
     def _prune_finished_jobs_unlocked(self) -> None:
-        """Otomatik senkron her aralikta is actigi icin bitmis is kayitlari sinirsiz birikmesin."""
+        """Otomatik senkron her aralıkta iş açtığı için bitmiş iş kayıtları sınırsız birikmesin."""
         finished = sorted(
             (j for j in self._jobs.values() if j["status"] not in ("queued", "running")),
             key=lambda item: item["started_at"],
@@ -254,7 +254,7 @@ class SyncJobManager:
                 finished_at=_utc_now_iso(),
             )
         except Exception as exc:
-            logger.exception("Arka plan senkronizasyon hatasi (%s): %s", job_id, type(exc).__name__)
+            logger.exception("Arka plan senkronizasyon hatası (%s): %s", job_id, type(exc).__name__)
             self._update(
                 job_id,
                 status="failed",
@@ -438,5 +438,5 @@ class SyncJobManager:
 
 @lru_cache
 def get_sync_job_manager() -> SyncJobManager:
-    """Paylasilan SyncJobManager tekil ornegini doner."""
+    """Paylaşılan SyncJobManager tekil örneğini döner."""
     return SyncJobManager()

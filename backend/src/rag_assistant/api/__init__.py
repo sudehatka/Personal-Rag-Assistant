@@ -1,1 +1,1 @@
-"""FastAPI API katmani."""
+"""FastAPI API katmanı."""

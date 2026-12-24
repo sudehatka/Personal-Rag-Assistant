@@ -1,4 +1,4 @@
-"""Yapilandirilmis, gizlilik filtreli uygulama loglama sistemi."""
+"""Yapılandırılmış, gizlilik filtreli uygulama loglama sistemi."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ _SENSITIVE_LOG_RE = re.compile(
 
 
 class PrivacyLogFilter(logging.Filter):
-    """Log satirlarinda kazara token veya secret sizmasini onler."""
+    """Log satırlarında kazara token veya secret sızmasını önler."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.msg, str):
@@ -20,7 +20,7 @@ class PrivacyLogFilter(logging.Filter):
 
 
 def configure_logging(level: str = "INFO") -> None:
-    """Merkezi log formatini ve gizlilik filtresini ayarlar."""
+    """Merkezi log formatını ve gizlilik filtresini ayarlar."""
     numeric_level = getattr(logging, level.upper(), logging.INFO)
     logging.basicConfig(
         level=numeric_level,

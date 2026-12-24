@@ -1,4 +1,4 @@
-"""FastAPI uygulama fabrikasi (create_app), yasam dongusu, CORS."""
+"""FastAPI uygulama fabrikası (create_app), yaşam döngüsü, CORS."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def _yield_cpu_to_other_programs() -> None:
 
 
 def _prewarm_ollama_models(app_settings: Settings) -> None:
-    """Ilk soruda soguk yukleme gecikmesini onlemek icin modelleri GPU belleginde isitir."""
+    """İlk soruda soğuk yükleme gecikmesini önlemek için modelleri GPU belleğinde ısıtır."""
     if not app_settings.PREWARM_ON_STARTUP:
         return
     base = app_settings.OLLAMA_BASE_URL.rstrip("/")
@@ -79,16 +79,16 @@ def _prewarm_ollama_models(app_settings: Settings) -> None:
 
 
 def _prewarm_retrieval() -> None:
-    """Arama indeksini ve reranker modelini arka planda hazirlar (ilk soru beklemesin)."""
+    """Arama indeksini ve reranker modelini arka planda hazırlar (ilk soru beklemesin)."""
     try:
         from rag_assistant.rag.engine import get_rag_engine
 
         started = time.perf_counter()
         get_rag_engine().warm_up()
         gc.collect()  # model dönüşümünden kalan geçici bellek hemen bırakılsın
-        logger.info("Arama hatti hazir (%.1f sn).", time.perf_counter() - started)
+        logger.info("Arama hattı hazır (%.1f sn).", time.perf_counter() - started)
     except Exception:
-        logger.warning("Arama hatti onceden isitilamadi.", exc_info=True)
+        logger.warning("Arama hattı önceden ısıtılamadı.", exc_info=True)
     finally:
         search_ready.set()
 
@@ -96,7 +96,7 @@ def _prewarm_retrieval() -> None:
 def create_app(
     app_settings: Settings = settings, *, enable_background_tasks: bool = True
 ) -> FastAPI:
-    """Test edilebilir FastAPI uygulama fabrikasi."""
+    """Test edilebilir FastAPI uygulama fabrikası."""
     configure_logging(app_settings.LOG_LEVEL)
 
     @asynccontextmanager

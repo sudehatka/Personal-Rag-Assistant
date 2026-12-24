@@ -1,4 +1,4 @@
-"""Core altyapi modulleri (settings, logging, privacy, metrics, chat_store)."""
+"""Core altyapı modülleri (settings, logging, privacy, metrics, chat_store)."""
 
 from rag_assistant.core.chat_store import ChatHistoryStore, get_chat_history_store
 from rag_assistant.core.logging import configure_logging

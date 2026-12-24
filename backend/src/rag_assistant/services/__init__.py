@@ -1,4 +1,4 @@
-"""Is mantigi servis katmani."""
+"""İş mantığı servis katmanı."""
 
 from rag_assistant.services.chat import ChatService, get_chat_service
 from rag_assistant.services.ingestion import (

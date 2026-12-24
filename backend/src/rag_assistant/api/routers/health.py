@@ -1,4 +1,4 @@
-"""Sistem saglik kontrolu (/api/health)."""
+"""Sistem sağlık kontrolü (/api/health)."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ async def check_ollama_health() -> OllamaHealthStatus:
             error=None,
         )
     except Exception as exc:
-        logger.warning("Ollama saglik kontrolu basarisiz: %s", exc)
+        logger.warning("Ollama sağlık kontrolü başarısız: %s", exc)
         return OllamaHealthStatus(
             connected=False,
             base_url=settings.OLLAMA_BASE_URL,
@@ -60,7 +60,7 @@ async def check_ollama_health() -> OllamaHealthStatus:
         )
 
 
-@router.get("/health", response_model=HealthResponse, summary="Sistem ve Ollama durum kontrolu")
+@router.get("/health", response_model=HealthResponse, summary="Sistem ve Ollama durum kontrolü")
 async def health_check() -> HealthResponse:
     ollama_status = await check_ollama_health()
     vector_store_ready = False
@@ -70,7 +70,7 @@ async def health_check() -> HealthResponse:
         indexed_chunks = await run_in_threadpool(manager.count_chunks)
         vector_store_ready = True
     except Exception as exc:
-        logger.exception("ChromaDB saglik kontrolu hatasi: %s", exc)
+        logger.exception("ChromaDB sağlık kontrolü hatası: %s", exc)
 
     overall_ok = (
         ollama_status.connected

@@ -13,7 +13,7 @@ from rag_assistant.main import create_app
 
 @pytest.fixture()
 def temp_settings(tmp_path: Path) -> Settings:
-    """Her test icin izole gecici veri ve ChromaDB klasorleri olusturur."""
+    """Her test için izole geçici veri ve ChromaDB klasörleri oluşturur."""
     cfg = Settings(
         DATA_DIR=tmp_path / "data",
         CHROMA_DB_DIR=tmp_path / "chroma_db",
@@ -25,6 +25,6 @@ def temp_settings(tmp_path: Path) -> Settings:
 
 @pytest.fixture()
 def api_client() -> TestClient:
-    """Arka plan gorevleri kapali temiz FastAPI TestClient doner."""
+    """Arka plan görevleri kapalı temiz FastAPI TestClient döner."""
     app = create_app(enable_background_tasks=False)
     return TestClient(app)

@@ -1,4 +1,4 @@
-"""Turkce uyumlu Okapi BM25 anahtar kelime arama ve RRF (Reciprocal Rank Fusion) birlestirici."""
+"""Türkçe uyumlu Okapi BM25 anahtar kelime arama ve RRF (Reciprocal Rank Fusion) birleştirici."""
 
 from __future__ import annotations
 
@@ -126,7 +126,7 @@ def tokenize(
     drop_stopwords: bool = True,
     fallback_if_empty: bool = True,
 ) -> list[str]:
-    """Turkce karakterleri koruyarak metni arama belirteclerine boler."""
+    """Türkçe karakterleri koruyarak metni arama belirteçlerine böler."""
     lowered = tr_lower(text or "")
     tokens = _TOKEN_RE.findall(lowered)
     if not drop_stopwords:
@@ -147,7 +147,7 @@ def doc_identity(doc: Document) -> str:
 
 
 class BM25Index:
-    """Bellek ici hizli Okapi BM25 indeksi (ek bagimlilik gerektirmez)."""
+    """Bellek içi hızlı Okapi BM25 indeksi (ek bağımlılık gerektirmez)."""
 
     def __init__(
         self,
@@ -188,8 +188,8 @@ class BM25Index:
     @staticmethod
     def _count_terms(doc: Document) -> Counter[str]:
         meta = doc.metadata or {}
-        # Dosya/konu adi ve gondereni 2x agirlikla indeksle (ozel isim eslesmeleri icin).
-        # Kelimeler kok bicimiyle tutulur: "faturalarim" sorusu "fatura" gecen belgeyi bulur.
+        # Dosya/konu adı ve göndereni 2x ağırlıkla indeksle (özel isim eşleşmeleri için).
+        # Kelimeler kök biçimiyle tutulur: "faturalarım" sorusu "fatura" geçen belgeyi bulur.
         header = f"{meta.get('filename', '')} {meta.get('sender', '')}"
         tokens = tokenize(f"{header} {header} {doc.page_content}", drop_stopwords=False)
         # intern: aynı kelime on binlerce parçada tek nesne olarak tutulur, bellek azalır
@@ -230,7 +230,7 @@ def reciprocal_rank_fusion(
     rrf_k: int = 60,
     top_k: int = 6,
 ) -> list[Document]:
-    """Birden fazla siralamayi Reciprocal Rank Fusion (RRF) ile birlestirir."""
+    """Birden fazla sıralamayı Reciprocal Rank Fusion (RRF) ile birleştirir."""
     scores: dict[str, float] = {}
     docs_by_id: dict[str, Document] = {}
     list_weights = weights or [1.0] * len(ranked_lists)
@@ -246,7 +246,7 @@ def reciprocal_rank_fusion(
 
 
 def dedupe_by_source_latest(documents: list[Document], *, limit: int = 6) -> list[Document]:
-    """Ayni kaynaktan tek temsilci alarak upload_date alanina gore en yeniden eskiye siralar."""
+    """Aynı kaynaktan tek temsilci alarak upload_date alanına göre en yeniden eskiye sıralar."""
     by_source: dict[str, Document] = {}
     for doc in documents:
         meta: dict[str, Any] = doc.metadata or {}
@@ -255,7 +255,7 @@ def dedupe_by_source_latest(documents: list[Document], *, limit: int = 6) -> lis
         if existing is None:
             by_source[key] = doc
         else:
-            # Ayni kaynagin ilk parcasini (konu + gonderen basligi iceren) tercih et
+            # Aynı kaynağın ilk parçasını (konu + gönderen başlığı içeren) tercih et
             cur_idx = int((existing.metadata or {}).get("chunk_index") or 0)
             new_idx = int(meta.get("chunk_index") or 0)
             if new_idx < cur_idx:

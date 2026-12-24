@@ -1,4 +1,4 @@
-"""Dis veri kaynaklari (Outlook, Gmail, Google Drive, Desktop) senkronizasyon servisi."""
+"""Dış veri kaynakları (Outlook, Gmail, Google Drive, Desktop) senkronizasyon servisi."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 class SyncService:
-    """Connector'lardan gelen belgeleri SHA-256 tekrar kontrolu ile ChromaDB'ye isler."""
+    """Connector'lardan gelen belgeleri SHA-256 tekrar kontrolü ile ChromaDB'ye işler."""
 
     def __init__(self, app_settings: Settings = settings) -> None:
         self._settings = app_settings
@@ -56,7 +56,7 @@ class SyncService:
         except PermissionError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
         except Exception as exc:
-            logger.exception("Outlook cekme hatasi: %s", type(exc).__name__)
+            logger.exception("Outlook çekme hatası: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Microsoft Graph üzerinden e-postalar alınamadı: {exc}",
@@ -72,7 +72,7 @@ class SyncService:
                 1 for doc in documents if int(doc.metadata.get("redaction_count", 0)) > 0
             )
         except Exception as exc:
-            logger.exception("Outlook indeksleme hatasi: %s", type(exc).__name__)
+            logger.exception("Outlook indeksleme hatası: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
@@ -139,7 +139,7 @@ class SyncService:
         except PermissionError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
         except Exception as exc:
-            logger.exception("Gmail cekme hatasi: %s", type(exc).__name__)
+            logger.exception("Gmail çekme hatası: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Gmail API üzerinden e-postalar alınamadı: {exc}",
@@ -151,7 +151,7 @@ class SyncService:
                 manager.add_document_groups, groups
             )
         except Exception as exc:
-            logger.exception("Gmail indeksleme hatasi: %s", type(exc).__name__)
+            logger.exception("Gmail indeksleme hatası: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
@@ -236,7 +236,7 @@ class SyncService:
         except PermissionError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
         except Exception as exc:
-            logger.exception("Google Drive cekme hatasi: %s", type(exc).__name__)
+            logger.exception("Google Drive çekme hatası: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"Google Drive API üzerinden belgeler alınamadı: {exc}",
@@ -253,7 +253,7 @@ class SyncService:
                 list(grouped_by_hash.values()),
             )
         except Exception as exc:
-            logger.exception("Google Drive indeksleme hatasi: %s", type(exc).__name__)
+            logger.exception("Google Drive indeksleme hatası: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
@@ -320,7 +320,7 @@ class SyncService:
                 redact_pii=payload.redact_pii,
             )
         except Exception as exc:
-            logger.exception("Masaustu senkronizasyon hatasi: %s", type(exc).__name__)
+            logger.exception("Masaüstü senkronizasyon hatası: %s", type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=f"Masaüstü belgeleri indekslenemedi: {exc}",

@@ -1,4 +1,4 @@
-"""API router kayitlari."""
+"""API router kayıtları."""
 
 from rag_assistant.api.routers.chat import router as chat_router
 from rag_assistant.api.routers.chats import router as chats_router

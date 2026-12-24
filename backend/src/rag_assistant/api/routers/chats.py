@@ -1,4 +1,4 @@
-"""Yerel disk sohbet gecmisi (./data/chats.json) CRUD router'i."""
+"""Yerel disk sohbet geçmişi (./data/chats.json) CRUD router'ı."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from rag_assistant.schemas import ChatRenameRequest, StoredChatSession
 router = APIRouter(prefix="/chats", tags=["Chats"])
 
 
-@router.get("", response_model=list[StoredChatSession], summary="Kayitli sohbetleri listele")
+@router.get("", response_model=list[StoredChatSession], summary="Kayıtlı sohbetleri listele")
 async def list_chat_sessions() -> list[StoredChatSession]:
     store = get_chat_history_store()
     raw = await run_in_threadpool(store.list_sessions)
@@ -32,7 +32,7 @@ async def save_chat_session(
     return StoredChatSession(**saved)
 
 
-@router.patch("/{session_id}", response_model=StoredChatSession, summary="Sohbet basligini duzenle")
+@router.patch("/{session_id}", response_model=StoredChatSession, summary="Sohbet başlığını düzenle")
 async def rename_chat_session(
     session_id: str,
     request: ChatRenameRequest,

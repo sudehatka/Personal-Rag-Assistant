@@ -7,8 +7,8 @@ from datetime import date
 import pytest
 
 from rag_assistant.core.settings import settings
-from rag_assistant.planner import tasks
-from rag_assistant.planner.tasks import get_store, handle_planner_message
+from rag_assistant.planner.commands import handle_planner_message
+from rag_assistant.planner.store import get_store
 
 TODAY = date(2026, 12, 6)
 
@@ -103,10 +103,10 @@ def test_other_questions_are_left_to_rag(message: str) -> None:
 
 @pytest.mark.parametrize("message", ["kar yağışı va rmı", "bugün istanbulda kar yağışı var mı?"])
 def test_snow_questions_go_to_the_weather_service(message, monkeypatch) -> None:
-    from rag_assistant.planner import weather
+    from rag_assistant.planner import commands
 
-    monkeypatch.setattr(weather, "weather_chat_summary", lambda query: "hava")
-    reply = tasks.handle_planner_message(message, TODAY)
+    monkeypatch.setattr(commands, "weather_chat_summary", lambda query: "hava")
+    reply = handle_planner_message(message, TODAY)
     assert reply is not None and reply.kind == "weather"
 
 

@@ -1,4 +1,4 @@
-"""RAG motoru, Hibrit BM25+Vektor, tarihli son mail, siki grounding (refusal) ve akisli yanit testleri."""
+"""RAG motoru, Hibrit BM25+Vektör, tarihli son mail, sıkı grounding (refusal) ve akışlı yanıt testleri."""
 
 from __future__ import annotations
 
@@ -116,7 +116,7 @@ def test_rag_engine_strict_refusal_prevents_hallucination_when_no_evidence() -> 
     resp = engine.answer(ChatRequest(query="Kuantum çekim teorisi raporumda ne yazıyor?"))
     assert resp.answer == NO_EVIDENCE_REPLY
     assert resp.retrieved_chunks == 0
-    # LLM hic cagrilmamali — halüsinasyon %0!
+    # LLM hiç çağrılmamalı — halüsinasyon %0!
     assert fake_llm.invoked == 0
 
 
@@ -194,7 +194,7 @@ def test_rule_9_standalone_doc_query_does_not_leak_previous_history() -> None:
     )
     assert direct is None
     assert len(retrieval.documents) == 1
-    # Yalnizca SystemMessage + mevcut HumanMessage olmali (eski cevap tasinmamali!)
+    # Yalnızca SystemMessage + mevcut HumanMessage olmalı (eski cevap taşınmamalı!)
     assert len(messages) == 2
     assert "Eski cevap" not in str(messages[-1].content)
     assert "SADECE SAĞLANAN CONTEXT'E DAYAN" in str(messages[0].content)

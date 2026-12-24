@@ -1,4 +1,4 @@
-"""Belge yukleme, kaynak listeleme, kategori guncelleme ve silme router'i."""
+"""Belge yükleme, kaynak listeleme, kategori güncelleme ve silme router'ı."""
 
 from __future__ import annotations
 
@@ -24,15 +24,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Documents"])
 
 
-@router.post("/upload", response_model=UploadResponse, summary="Yerel dosya yukle ve indeksle")
+@router.post("/upload", response_model=UploadResponse, summary="Yerel dosya yükle ve indeksle")
 async def upload_file(
-    file: UploadFile = File(..., description="PDF, TXT, MD, DOCX, PPTX, XLSX veya CSV dosyasi"),
+    file: UploadFile = File(..., description="PDF, TXT, MD, DOCX, PPTX, XLSX veya CSV dosyası"),
     category: str = Form(default=settings.DEFAULT_CATEGORY, description="Dosya kategorisi"),
 ) -> UploadResponse:
     return await get_ingestion_service().ingest_local_upload(file=file, category=category)
 
 
-@router.get("/sources", response_model=SourcesResponse, summary="Indekslenmis kaynaklari listele")
+@router.get("/sources", response_model=SourcesResponse, summary="İndekslenmiş kaynakları listele")
 async def list_sources(
     source_type: str | None = Query(default=None),
     category: str | None = Query(default=None),
@@ -51,7 +51,7 @@ async def list_sources(
             limit=limit,
         )
     except Exception as exc:
-        logger.exception("Kaynak listesi alinamadi: %s", exc)
+        logger.exception("Kaynak listesi alınamadı: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Kaynaklar listelenirken hata oluştu: {exc}",
@@ -61,7 +61,7 @@ async def list_sources(
 @router.get(
     "/sources/{content_hash}/content",
     response_model=SourceContentResponse,
-    summary="Bir kaynagin tam icerigini getir",
+    summary="Bir kaynağın tam içeriğini getir",
 )
 async def get_source_content(content_hash: str) -> SourceContentResponse:
     manager = get_vector_store_manager()
@@ -78,7 +78,7 @@ async def get_source_content(content_hash: str) -> SourceContentResponse:
 @router.patch(
     "/sources/{content_hash}/category",
     response_model=SourceCategoryUpdateResponse,
-    summary="Bir kaynagin kategorisini guncelle",
+    summary="Bir kaynağın kategorisini güncelle",
 )
 async def update_source_category(
     content_hash: str,
@@ -98,7 +98,7 @@ async def update_source_category(
             normalized_cat,
         )
     except Exception as exc:
-        logger.exception("Kategori guncelleme hatasi: %s", exc)
+        logger.exception("Kategori güncelleme hatası: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Kategori güncellenemedi: {exc}",
@@ -120,7 +120,7 @@ async def update_source_category(
 @router.delete(
     "/sources/{content_hash}",
     response_model=SourceDeleteResponse,
-    summary="Indekslenmis bir belgeyi sil",
+    summary="İndekslenmiş bir belgeyi sil",
 )
 async def delete_source(content_hash: str) -> SourceDeleteResponse:
     manager = get_vector_store_manager()

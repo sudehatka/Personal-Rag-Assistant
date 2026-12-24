@@ -1,4 +1,4 @@
-"""Sohbet orkestrasyon servisi: planlayici komutlari + RAG senkron/streaming akisi."""
+"""Sohbet orkestrasyon servisi: planlayıcı komutları + RAG senkron/streaming akışı."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from rag_assistant.core.activity import answering
 from rag_assistant.core.settings import Settings, settings
-from rag_assistant.planner.tasks import handle_planner_message
+from rag_assistant.planner.commands import handle_planner_message
 from rag_assistant.rag.engine import get_rag_engine
 from rag_assistant.schemas import ChatRequest, ChatResponse
 
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 class ChatService:
-    """Planlayici/hava komutlarini ve RAG akisini tek noktadan yonetir."""
+    """Planlayıcı/hava komutlarını ve RAG akışını tek noktadan yönetir."""
 
     def __init__(self, app_settings: Settings = settings) -> None:
         self._settings = app_settings
@@ -41,7 +41,7 @@ class ChatService:
             with answering():
                 return await run_in_threadpool(engine.answer, request)
         except Exception as exc:
-            logger.exception("Sohbet yaniti uretilirken hata olustu: %s", exc)
+            logger.exception("Sohbet yanıtı üretilirken hata oluştu: %s", exc)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
@@ -84,7 +84,7 @@ class ChatService:
                 async for event in engine.astream_answer(request):
                     yield json.dumps(event, ensure_ascii=False) + "\n"
         except Exception as exc:
-            logger.exception("Akisli sohbet hatasi: %s", exc)
+            logger.exception("Akışlı sohbet hatası: %s", exc)
             yield (
                 json.dumps(
                     {

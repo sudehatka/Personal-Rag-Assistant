@@ -1,10 +1,10 @@
-"""Merkezi yapilandirma: YAML (configs/*.yaml) + .env + ortam degiskenleri.
+"""Merkezi yapılandırma: YAML (configs/*.yaml) + .env + ortam değişkenleri.
 
-Oncelik sirasi (en yuksekten en dusuge):
-1. Isletim sistemi ortam degiskenleri (OS env)
-2. backend/.env dosyasi
-3. backend/configs/{rag,llm}.yaml dosyalari
-4. Sinif varsayilanlari
+Öncelik sırası (en yüksekten en düşüğe):
+1. İşletim sistemi ortam değişkenleri (OS env)
+2. backend/.env dosyası
+3. backend/configs/{rag,llm}.yaml dosyaları
+4. Sınıf varsayılanları
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ CONFIGS_DIR = BACKEND_DIR / "configs"
 
 
 def load_yaml_config(filename: str) -> dict[str, Any]:
-    """configs/ altindaki YAML dosyasini guvenle yukler."""
+    """configs/ altındaki YAML dosyasını güvenle yükler."""
     path = CONFIGS_DIR / filename
     if not path.exists():
         return {}
@@ -46,7 +46,7 @@ _LLM_YAML = load_yaml_config("llm.yaml")
 
 
 class Settings(BaseSettings):
-    """Merkezi uygulama, LLM, RAG ve connector yapilandirmasi."""
+    """Merkezi uygulama, LLM, RAG ve connector yapılandırması."""
 
     model_config = SettingsConfigDict(
         env_file=str(BACKEND_DIR / ".env"),
@@ -54,7 +54,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Uygulama ayarlari
+    # Uygulama ayarları
     APP_NAME: str = "Personal RAG Assistant API"
     APP_VERSION: str = "2.0.0"
     APP_HOST: str = "127.0.0.1"
@@ -68,7 +68,7 @@ class Settings(BaseSettings):
         ]
     )
 
-    # Yerel Ollama ayarlari (configs/llm.yaml varsayilanlari)
+    # Yerel Ollama ayarları (configs/llm.yaml varsayılanları)
     OLLAMA_BASE_URL: str = str(_LLM_YAML.get("ollama_base_url", "http://localhost:11434"))
     LLM_MODEL: str = str(_LLM_YAML.get("llm_model", "qwen2.5:7b"))
     EMBEDDING_MODEL: str = str(_LLM_YAML.get("embedding_model", "bge-m3"))
@@ -78,19 +78,19 @@ class Settings(BaseSettings):
     LLM_NUM_GPU: int | None = None
     LLM_KEEP_ALIVE: str = str(_LLM_YAML.get("keep_alive", "30m"))
     EMBEDDING_KEEP_ALIVE_SECONDS: int = int(_LLM_YAML.get("embedding_keep_alive_seconds", 1800))
-    # Bagli hesaplar icin periyodik arka plan senkronu (yalnizca yeni ogeler indekslenir)
+    # Bağlı hesaplar için periyodik arka plan senkronu (yalnızca yeni öğeler indekslenir)
     AUTO_SYNC_ENABLED: bool = True
     AUTO_SYNC_INTERVAL_MINUTES: int = 30
     AUTO_SYNC_INITIAL_DELAY_SECONDS: int = 60
 
     PREWARM_ON_STARTUP: bool = bool(_LLM_YAML.get("prewarm_on_startup", True))
 
-    # Dizin yollari
+    # Dizin yolları
     DATA_DIR: Path = BACKEND_DIR / "data"
     CHROMA_DB_DIR: Path = BACKEND_DIR / "chroma_db"
     CONFIGS_DIR: Path = CONFIGS_DIR
 
-    # Vektor veritabani ve RAG ayarlari (configs/rag.yaml varsayilanlari)
+    # Vektör veritabanı ve RAG ayarları (configs/rag.yaml varsayılanları)
     CHROMA_COLLECTION_NAME: str = str(_RAG_YAML.get("collection_name", "personal_rag_knowledge"))
     CHUNK_SIZE: int = int(_RAG_YAML.get("chunk_size", 800))
     CHUNK_OVERLAP: int = int(_RAG_YAML.get("chunk_overlap", 150))
@@ -99,7 +99,7 @@ class Settings(BaseSettings):
     DOC_HINT_RETRIEVAL_K: int = int(_RAG_YAML.get("doc_hint_retrieval_k", 3))
     DEFAULT_MAX_DISTANCE: float = float(_RAG_YAML.get("default_max_distance", 0.86))
     BROAD_MAX_DISTANCE: float = float(_RAG_YAML.get("broad_max_distance", 1.08))
-    # "advanced": mixed retrieval + fusion + rerank · "naive": yalnizca vektor aramasi
+    # "advanced": mixed retrieval + fusion + rerank · "naive": yalnızca vektör araması
     RAG_MODE: str = str(_RAG_YAML.get("rag_mode", "advanced"))
     RERANK_ENABLED: bool = bool(_RAG_YAML.get("rerank_enabled", True))
     RERANK_MODEL: str = str(_RAG_YAML.get("rerank_model", "BAAI/bge-reranker-v2-m3"))
@@ -110,7 +110,7 @@ class Settings(BaseSettings):
     HISTORY_MAX_MESSAGES: int = int(_RAG_YAML.get("history_max_messages", 6))
     DEFAULT_CATEGORY: str = str(_RAG_YAML.get("default_category", "genel"))
 
-    # Yukleme sinirlamalari
+    # Yükleme sınırlamaları
     ALLOWED_EXTENSIONS: tuple[str, ...] = tuple(
         _RAG_YAML.get(
             "allowed_extensions",
@@ -126,18 +126,18 @@ class Settings(BaseSettings):
     DESKTOP_DEFAULT_CATEGORY: str = "genel"
     DESKTOP_MAX_FILE_MB: int = int(_RAG_YAML.get("desktop_max_file_mb", 25))
 
-    # Outlook / Microsoft Graph (MSAL Device Code Flow) ayarlari
+    # Outlook / Microsoft Graph (MSAL Device Code Flow) ayarları
     OUTLOOK_CLIENT_ID: str = "e46a17ff-4d6e-43af-a813-a01e7edaae59"
     OUTLOOK_AUTHORITY: str = "https://login.microsoftonline.com/common"
     OUTLOOK_SCOPES: tuple[str, ...] = ("Mail.Read",)
     OUTLOOK_DEFAULT_CATEGORY: str = "iş"
-    # Gereksiz (Junk) ve Silinmis Ogeler klasorleri indekslenmez (Gmail'de spam/cop gibi)
+    # Gereksiz (Junk) ve Silinmiş Öğeler klasörleri indekslenmez (Gmail'de spam/çöp gibi)
     OUTLOOK_EXCLUDE_JUNK_AND_DELETED: bool = True
     # E-posta eklerini (PDF, DOCX, PPTX, XLSX, TXT, MD, CSV) RAM'de okuyup e-postayla birlikte indeksle
     OUTLOOK_INDEX_ATTACHMENTS: bool = True
     OUTLOOK_ATTACHMENT_MAX_MB: int = 10
 
-    # Google (Gmail & Google Drive - Salt-Okunur OAuth 2.0 + PKCE) ayarlari
+    # Google (Gmail & Google Drive - Salt-Okunur OAuth 2.0 + PKCE) ayarları
     GOOGLE_CREDENTIALS_PATH: Path = BACKEND_DIR / "credentials.json"
     GOOGLE_REDIRECT_URI: str = "http://localhost:8010/api/connectors/google/auth/callback"
     GOOGLE_GMAIL_SCOPE: str = "https://www.googleapis.com/auth/gmail.readonly"
@@ -194,7 +194,7 @@ class Settings(BaseSettings):
         return self.google_data_dir / "token.json"
 
     def ensure_directories(self) -> None:
-        """Gerekli veri ve veritabani klasorlerinin mevcut olmasini saglar."""
+        """Gerekli veri ve veritabanı klasörlerinin mevcut olmasını sağlar."""
         for folder in (
             self.DATA_DIR,
             self.linkedin_data_dir,
@@ -209,7 +209,7 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    """Onbelleklenmis Settings ornegini doner."""
+    """Önbelleklenmiş Settings örneğini döner."""
     instance = Settings()
     instance.ensure_directories()
     return instance

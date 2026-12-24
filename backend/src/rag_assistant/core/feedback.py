@@ -1,4 +1,4 @@
-"""Kullanici geri bildirimlerini (begen / begenme) yerel bir JSONL dosyasinda biriktirir."""
+"""Kullanıcı geri bildirimlerini (beğen / beğenme) yerel bir JSONL dosyasında biriktirir."""
 
 from __future__ import annotations
 

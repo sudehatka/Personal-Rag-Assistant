@@ -1,4 +1,4 @@
-"""Dis veri kaynagi baglayicilari (Outlook, Google, Gmail, Drive, Desktop) semalari."""
+"""Dış veri kaynağı bağlayıcıları (Outlook, Google, Gmail, Drive, Desktop) şemaları."""
 
 from __future__ import annotations
 
