@@ -159,6 +159,16 @@ Ayrıntılar: [mimari](docs/architecture.md) · [bağlayıcılar](docs/connector
   > Yeniden sıralama modeli (`BAAI/bge-reranker-v2-m3`) ilk çalıştırmada Hugging Face'ten indirilir.
   > Ekran kartın zayıfsa veya hız önemliyse `backend/configs/llm.yaml` içinde `llm_model: qwen2.5:3b` yapabilirsin.
 
+Projeyi indir:
+
+```bash
+git clone https://github.com/sudehatka/Personal-Rag-Assistant.git
+cd Personal-Rag-Assistant
+```
+
+Komutlar Windows içindir. macOS ve Linux'ta `copy` yerine `cp`, `.venv\Scripts\activate` yerine
+`source .venv/bin/activate` kullan.
+
 ### 2. Backend (FastAPI · Port `8010`)
 
 ```bash
@@ -170,7 +180,7 @@ copy .env.example .env
 uvicorn rag_assistant.main:app --host 127.0.0.1 --port 8010 --reload
 ```
 
-> Google (Gmail / Drive) entegrasyonu için Google Cloud Console'dan indirdiğiniz Masaüstü Uygulaması OAuth JSON dosyasını `backend/credentials.json` olarak ekleyin (`.gitignore` tarafından korunur).
+Sunucu açık kalsın, sonraki adım için proje klasöründe yeni bir terminal aç.
 
 ### 3. Frontend (Next.js · Port `3010`)
 
@@ -180,6 +190,19 @@ npm install
 copy .env.local.example .env.local
 npm run dev
 ```
+
+Tarayıcıda `http://localhost:3010` adresini aç. Asistan boş başlar: masaüstündeki belgeleri kendisi okur,
+e-posta ve Drive için hesaplarını arayüzden bağlarsın. Veriler yalnızca kendi bilgisayarında tutulur.
+
+#### Gmail ve Google Drive'ı bağlama (isteğe bağlı)
+
+Her kullanıcı kendi Google izin dosyasını oluşturur:
+
+1. [Google Cloud Console](https://console.cloud.google.com/)'da bir proje aç, **Gmail API** ve **Google Drive API**'yi etkinleştir.
+2. OAuth izin ekranını **External** olarak oluştur ve kendi Gmail adresini test kullanıcısı olarak ekle.
+3. **Credentials → Create credentials → OAuth client ID** adımında tür olarak **Desktop app** seç.
+4. İndirdiğin JSON dosyasını `backend/credentials.json` adıyla kaydet. Bu dosya `.gitignore` ile korunur, kimseyle paylaşma.
+5. Arayüzde Google bağlantısını açıp hesabına izin ver. İzinler salt okunurdur.
 
 ### 4. Docker Compose ile Çalıştırma
 
@@ -209,3 +232,7 @@ inv docs       # MkDocs dokümantasyonunu yerel olarak sunar
 - **API Dokümantasyonu (Swagger):** `http://localhost:8010/docs`
 - **Sağlık Kontrolü:** `http://localhost:8010/api/health`
 - **Detaylı Dokümantasyon:** `docs/` dizini (`mkdocs.yml`)
+
+## Lisans
+
+Bu proje [MIT Lisansı](LICENSE) ile yayımlanır.
