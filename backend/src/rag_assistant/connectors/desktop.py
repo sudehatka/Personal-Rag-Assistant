@@ -133,6 +133,7 @@ class DesktopWatcherService:
 
         self._config: dict[str, Any] = self._load_config()
         self._seen_files: dict[str, list[Any]] = self._load_seen_files()
+        self._unread_files: set[Path] = set()  # taramada okunamayanlar, izleyici yeniden dener
         self._last_sync_at: str | None = None
         self._last_indexed_file: str | None = None
         self._last_error: str | None = None
@@ -606,6 +607,9 @@ class DesktopWatcherService:
                             type(exc).__name__,
                         )
                         skipped_count += 1
+                    with self._lock:
+                        if str(fpath) in readable and str(fpath) not in self._seen_files:
+                            self._unread_files.add(fpath)
 
             removed_count = self._forget_missing_files(folders, readable) if recursive else 0
             if removed_count:
@@ -746,6 +750,13 @@ class DesktopWatcherService:
                 with self._sync_lock:
                     self._forget_deleted_path(raw_path)
 
+    def _queue_unread(self, retries: dict[Path, int]) -> None:
+        """Tam taramada okunamayan dosyaları yeniden deneme sırasına alır."""
+        with self._lock:
+            unread, self._unread_files = self._unread_files, set()
+        for path in unread:
+            retries.setdefault(path, 0)
+
     def _retry_unread(self, retries: dict[Path, int]) -> None:
         for path in list(retries):
             retries[path] += 1
@@ -774,6 +785,7 @@ class DesktopWatcherService:
                     break
                 if changes:
                     self._apply_changes(changes, retries)
+                self._queue_unread(retries)
                 if retries and time.monotonic() - last_retry >= _RETRY_SECONDS:
                     self._retry_unread(retries)
                     last_retry = time.monotonic()

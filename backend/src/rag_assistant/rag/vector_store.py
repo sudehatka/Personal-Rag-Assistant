@@ -55,6 +55,7 @@ class VectorStoreManager:
             separators=["\n\n", "\n", ". ", " ", ""],
         )
         self._store: Chroma | None = None
+        self._store_lock = threading.Lock()
         self._corpus_version: int = 0
         self._sources_cache: tuple[int, dict[str, Any]] | None = None
         self._corpus: dict[str, Document] = {}
@@ -97,12 +98,15 @@ class VectorStoreManager:
     @property
     def store(self) -> Chroma:
         """Kalıcı ChromaDB istemcisini lazy olarak başlatır ve döner."""
+        # Açılışta arama ısıtması ile masaüstü taraması aynı anda ister; istemci bir kez kurulur
         if self._store is None:
-            self._store = Chroma(
-                collection_name=self._settings.CHROMA_COLLECTION_NAME,
-                embedding_function=self._embeddings,
-                persist_directory=str(self._settings.CHROMA_DB_DIR),
-            )
+            with self._store_lock:
+                if self._store is None:
+                    self._store = Chroma(
+                        collection_name=self._settings.CHROMA_COLLECTION_NAME,
+                        embedding_function=self._embeddings,
+                        persist_directory=str(self._settings.CHROMA_DB_DIR),
+                    )
         return self._store
 
     def has_content_hash(self, content_hash: str) -> bool:

@@ -223,3 +223,20 @@ def test_uploaded_copy_does_not_keep_the_path_of_a_deleted_file(setup, full_scan
     else:
         _apply(service, (Change.deleted, path))
     assert manager.sources[content_hash]["file_path"] == ""
+
+
+def test_file_that_fails_in_the_startup_scan_is_retried(
+    setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, folder, manager = setup
+    path = folder / "ders.txt"
+    path.write_text("içerik", encoding="utf-8")
+    with monkeypatch.context() as patch:
+        patch.setattr(manager, "has_content_hash", lambda _: 1 / 0)
+        service.sync_now()
+    assert manager.names() == []
+
+    retries: dict[Path, int] = {}
+    service._queue_unread(retries)
+    service._retry_unread(retries)
+    assert manager.names() == ["ders.txt"]
