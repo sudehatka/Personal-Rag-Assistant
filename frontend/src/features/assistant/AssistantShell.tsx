@@ -238,9 +238,10 @@ export function AssistantShell() {
           filename?: string;
           category?: string;
         };
+        // Her olayda (bağlantı yeniden kurulunca da) liste güncellenir
+        void loadSources();
+        void loadDesktopStatus();
         if (data.type === "indexed" && data.filename) {
-          void loadSources();
-          void loadDesktopStatus();
           pushToast({
             variant: "success",
             title: "Masaüstünden eklendi",

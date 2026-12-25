@@ -16,6 +16,7 @@ import logging
 import os
 import queue
 import threading
+import time
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -50,6 +51,9 @@ _IGNORED_DIR_NAMES = {
 }
 # Asistanın kendi kaynak klasörü (ve yedekleri) kullanıcı belgesi olarak indekslenmez
 _OWN_PROJECT_DIR = BACKEND_DIR.parent.name.lower()
+# O an okunamayan dosya (kopyalanıyor, başka programda açık, Ollama kapalı) yeniden denenir
+_RETRY_SECONDS = 10.0
+_MAX_RETRIES = 30
 
 
 def _is_ignored_dir(name: str) -> bool:
@@ -59,6 +63,30 @@ def _is_ignored_dir(name: str) -> bool:
         or lowered.endswith(".egg-info")
         or lowered.startswith(_OWN_PROJECT_DIR)
     )
+
+
+def _known_desktop_paths() -> tuple[Path, ...]:
+    """Masaüstünün bulunabileceği yerler (OneDrive yedeklemesi açık veya kapalı)."""
+    home = Path.home()
+    return (
+        home / "OneDrive" / "Masaüstü",
+        home / "OneDrive" / "Desktop",
+        home / "Desktop",
+        home / "Masaüstü",
+    )
+
+
+def relocate_moved_folder(folder: str) -> str:
+    """Masaüstü taşındıysa (ör. OneDrive'dan çıkarıldı) kayıtlı klasörün yeni yerini döner."""
+    path = Path(folder)
+    if path.is_dir():
+        return folder
+    for old_desktop in _known_desktop_paths():
+        if path.is_relative_to(old_desktop):
+            moved = detect_default_desktop_path() / path.relative_to(old_desktop)
+            if moved.is_dir():
+                return str(moved)
+    return folder
 
 
 def detect_default_desktop_path() -> Path:
@@ -76,16 +104,10 @@ def detect_default_desktop_path() -> Path:
                 "Windows Masaüstü klasörü algılanamadı, varsayılana düşülüyor.", exc_info=True
             )
 
-    home = Path.home()
-    for candidate in (
-        home / "OneDrive" / "Masaüstü",
-        home / "OneDrive" / "Desktop",
-        home / "Desktop",
-        home / "Masaüstü",
-    ):
+    for candidate in _known_desktop_paths():
         if candidate.exists() and candidate.is_dir():
             return candidate
-    return home / "Desktop"
+    return Path.home() / "Desktop"
 
 
 class DesktopFolderConnector(LocalFileConnector):
@@ -142,8 +164,13 @@ class DesktopWatcherService:
             folders = raw.get("folders")
             if not isinstance(folders, list) or not folders:
                 folders = default_cfg["folders"]
+            saved = [str(f).strip() for f in folders if str(f).strip()]
+            current = list(dict.fromkeys(relocate_moved_folder(f) for f in saved))
+            if current != saved:
+                logger.info("Masaüstü taşınmış, izlenen klasör güncellendi: %s", current)
+                self._save_config_unlocked({**default_cfg, **raw, "folders": current})
             return {
-                "folders": [str(f).strip() for f in folders if str(f).strip()],
+                "folders": current,
                 "auto_watch": bool(raw.get("auto_watch", True)),
                 "recursive": bool(raw.get("recursive", True)),
                 "category": str(
@@ -371,11 +398,9 @@ class DesktopWatcherService:
         content_hash = DesktopFolderConnector.compute_sha256(raw_bytes)
         manager = get_vector_store_manager()
         if manager.has_content_hash(content_hash):
-            manager.update_source_metadata(
-                content_hash,
-                {"file_path": str(file_path), "folder_name": file_path.parent.name},
-            )
+            self._point_source_to(content_hash, file_path)
             self._remember_file(cache_key, sig, content_hash, previous)
+            self._emit_event({"type": "updated", "filename": file_path.name})
             return "duplicate", 0, 0
 
         mtime_iso = datetime.fromtimestamp(stat.st_mtime, tz=UTC).isoformat()
@@ -440,12 +465,56 @@ class DesktopWatcherService:
         if old_hash and old_hash not in in_use:
             self._delete_desktop_source(old_hash)
 
+    def _point_source_to(self, content_hash: str, file_path: Path) -> None:
+        """Taşınan veya adı değişen dosyanın kaynakçadaki yolunu ve adını günceller."""
+        manager = get_vector_store_manager()
+        content = manager.get_source_content(content_hash)
+        fields = {"file_path": str(file_path), "folder_name": file_path.parent.name}
+        if content and content["source_type"] == DesktopFolderConnector.source_type:
+            fields["filename"] = file_path.name
+        manager.update_source_metadata(content_hash, fields)
+
+    @staticmethod
+    def _clear_location(content_hash: str) -> None:
+        """Yüklenen veya mailden gelen belge kalır; masaüstünden silinen kopyanın yolu gösterilmez."""
+        get_vector_store_manager().update_source_metadata(
+            content_hash, {"file_path": "", "folder_name": ""}
+        )
+
+    def _drop_entries(self, gone: set[str]) -> list[str]:
+        """Kayıtları unutur; başka kopyası kalan içeriği o kopyaya bağlar.
+
+        Hiçbir kopyası kalmayan içeriklerin özetlerini döner.
+        """
+        with self._lock:
+            dropped = {self._seen_files.pop(k)[2] for k in gone if k in self._seen_files} - {""}
+            remaining = {entry[2]: path for path, entry in self._seen_files.items()}
+        for content_hash in dropped & remaining.keys():
+            self._point_source_to(content_hash, Path(remaining[content_hash]))
+        return sorted(dropped - remaining.keys())
+
+    def _forget_deleted_path(self, raw_path: str) -> int:
+        """Silinen dosyayı, klasörse içindeki tüm dosyaları indeksten çıkarır."""
+        prefix = raw_path.rstrip("\\/") + os.sep
+        with self._lock:
+            known = [k for k in self._seen_files if k == raw_path or k.startswith(prefix)]
+        gone = {k for k in known if not Path(k).exists()}
+        if not gone:
+            return 0
+        removed = sum(self._delete_desktop_source(h) for h in self._drop_entries(gone))
+        self._save_seen_files()
+        self._emit_event({"type": "removed", "count": removed})
+        return removed
+
     def _delete_desktop_source(
         self, content_hash: str, keep_names: frozenset[str] = frozenset()
     ) -> bool:
         manager = get_vector_store_manager()
         content = manager.get_source_content(content_hash)
-        if content is None or content["source_type"] != DesktopFolderConnector.source_type:
+        if content is None:
+            return False
+        if content["source_type"] != DesktopFolderConnector.source_type:
+            self._clear_location(content_hash)
             return False
         if content["filename"] in keep_names:
             return False
@@ -455,19 +524,30 @@ class DesktopWatcherService:
         """Silinen, taşınan veya artık kapsam dışı kalan dosyaları indeksten çıkarır.
 
         Yalnızca indeks kaydı silinir, diskteki dosyalara dokunulmaz. Klasörlerden biri
-        okunamıyorsa (ör. OneDrive bağlı değil) hiçbir şey silinmez.
+        okunamıyorsa (ör. masaüstü taşındı) hiçbir şey silinmez.
         """
         if not present or not all(folder.is_dir() for folder in folders):
             return 0
         with self._lock:
             # O an okunamayan (ör. başka programda açık) dosyaların eski kaydı korunur
             unread = {Path(path).name for path in present if path not in self._seen_files}
-            self._seen_files = {k: v for k, v in self._seen_files.items() if k in present}
+            gone = self._seen_files.keys() - present
+        self._drop_entries(gone)
+        with self._lock:
             valid = {entry[2] for entry in self._seen_files.values() if entry[2]}
         manager = get_vector_store_manager()
         indexed = manager.get_existing_metadata_values(
             DesktopFolderConnector.source_type, "content_hash"
         )
+        outdated = {
+            str(doc.metadata.get("content_hash") or "")
+            for doc in manager.get_documents_filtered()
+            if doc.metadata.get("source_type") != DesktopFolderConnector.source_type
+            and doc.metadata.get("file_path")
+            and doc.metadata["file_path"] not in present
+        }
+        for content_hash in outdated - valid - {""}:
+            self._clear_location(content_hash)
         keep = frozenset(unread)
         return sum(self._delete_desktop_source(stale, keep) for stale in indexed - valid)
 
@@ -530,6 +610,7 @@ class DesktopWatcherService:
             removed_count = self._forget_missing_files(folders, readable) if recursive else 0
             if removed_count:
                 logger.info("Artık bulunmayan %d dosya indeksten çıkarıldı.", removed_count)
+                self._emit_event({"type": "removed", "count": removed_count})
             with self._lock:
                 self._last_sync_at = datetime.now(UTC).isoformat()
                 no_text = sorted(Path(k).name for k, v in self._seen_files.items() if not v[2])
@@ -599,50 +680,103 @@ class DesktopWatcherService:
             thread.join(timeout=2.0)
         self._thread = None
 
-    def _watch_loop(self, watch_dirs: list[str]) -> None:
-        # Uygulama kapalıyken eklenen, değişen veya silinen dosyaları yakala
+    def _initial_scan(self) -> None:
+        """Uygulama kapalıyken eklenen, değişen veya silinen dosyaları yakalar."""
         try:
             self.sync_now()
         except Exception:
             logger.warning("Açılış klasör taraması tamamlanamadı.", exc_info=True)
 
-        # Sonrasında değişiklikleri gerçek zamanlı izle
+    def _files_to_index(self, path: Path) -> list[Path]:
+        """Yeni gelen yol dosyaysa kendisini, klasörse içindeki belgeleri döner."""
+        if path.is_dir():
+            if not self._config.get("recursive", True) or _is_ignored_dir(path.name):
+                return []
+            return self._iter_folder_files(path, recursive=True)
+        return [path] if self._is_eligible_file(path) else []
+
+    def _index_changed_file(self, fpath: Path) -> bool:
+        """Tek dosyayı indeksler; dosya henüz okunamadıysa yeniden denenmesi için False döner."""
+        try:
+            with self._sync_lock:
+                status, chunks, _ = self.index_single_file(fpath)
+        except Exception as exc:
+            with self._lock:
+                self._last_error = f"{fpath.name}: {exc}"
+            logger.warning("Otomatik indeksleme hatası (%s): %s", fpath.name, type(exc).__name__)
+            return False
+        if status == "indexed":
+            logger.info(
+                "Masaüstüne eklenen belge otomatik indekslendi: %s (%d parça)", fpath.name, chunks
+            )
+        elif status == "duplicate":
+            self._save_seen_files()
+        try:
+            size = fpath.stat().st_size
+        except OSError:
+            return True  # Bu arada silinmiş veya taşınmış
+        if not 0 < size <= self._settings.DESKTOP_MAX_FILE_MB * 1024 * 1024:
+            return True
+        with self._lock:
+            return str(fpath) in self._seen_files
+
+    def _apply_changes(self, changes: set[tuple[Change, str]], retries: dict[Path, int]) -> None:
+        """Yalnızca değişen dosyaları işler; masaüstünün geri kalanı yeniden taranmaz."""
+        incoming: dict[Path, None] = {}
+        for change_type, raw_path in changes:
+            path = Path(raw_path)
+            # Klasörün "değişti" olayı içindeki her değişiklikte gelir; yalnızca yeni klasör okunur
+            if change_type == Change.added or (
+                change_type == Change.modified and not path.is_dir()
+            ):
+                incoming.update(dict.fromkeys(self._files_to_index(path)))
+        for path in incoming:
+            if self._stop_event.is_set():
+                return
+            if self._index_changed_file(path):
+                retries.pop(path, None)
+            else:
+                retries.setdefault(path, 0)
+
+        # Eklenenlerden sonra: taşınan dosya yeni yerine bağlanır, baştan okunmaz
+        if not all(Path(f).is_dir() for f in self._config["folders"]):
+            return
+        for change_type, raw_path in changes:
+            if change_type == Change.deleted:
+                with self._sync_lock:
+                    self._forget_deleted_path(raw_path)
+
+    def _retry_unread(self, retries: dict[Path, int]) -> None:
+        for path in list(retries):
+            retries[path] += 1
+            if self._index_changed_file(path) or retries[path] >= _MAX_RETRIES:
+                del retries[path]
+
+    def _watch_loop(self, watch_dirs: list[str]) -> None:
+        # Açılış taraması ayrı yürür: tarama sürerken gelen dosyalar da kaçırılmaz
+        threading.Thread(
+            target=self._initial_scan, daemon=True, name="desktop-initial-scan"
+        ).start()
+
+        retries: dict[Path, int] = {}
+        last_retry = time.monotonic()
         try:
             for changes in watch(
                 *watch_dirs,
                 stop_event=self._stop_event,
                 debounce=1500,
                 step=500,
+                rust_timeout=1000,
+                yield_on_timeout=True,
                 recursive=bool(self._config.get("recursive", True)),
             ):
                 if self._stop_event.is_set():
                     break
-                needs_cleanup = False
-                for change_type, raw_path in changes:
-                    fpath = Path(raw_path)
-                    if change_type == Change.deleted and raw_path in self._seen_files:
-                        needs_cleanup = True
-                    if change_type not in (Change.added, Change.modified):
-                        continue
-                    if not self._is_eligible_file(fpath):
-                        continue
-                    try:
-                        with self._sync_lock:
-                            st, chunks, _ = self.index_single_file(fpath)
-                        if st == "indexed":
-                            logger.info(
-                                "Masaüstüne eklenen belge otomatik indekslendi: %s (%d parça)",
-                                fpath.name,
-                                chunks,
-                            )
-                    except Exception as exc:
-                        with self._lock:
-                            self._last_error = f"{fpath.name}: {exc}"
-                        logger.warning(
-                            "Otomatik indeksleme hatası (%s): %s", fpath.name, type(exc).__name__
-                        )
-                if needs_cleanup:
-                    self.sync_now()
+                if changes:
+                    self._apply_changes(changes, retries)
+                if retries and time.monotonic() - last_retry >= _RETRY_SECONDS:
+                    self._retry_unread(retries)
+                    last_retry = time.monotonic()
         except Exception as exc:
             with self._lock:
                 self._last_error = str(exc)

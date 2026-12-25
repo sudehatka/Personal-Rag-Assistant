@@ -15,7 +15,7 @@ Tüm veri kaynakları `rag_assistant.connectors.base.BaseConnector` soyut arayü
 
 ## Masaüstü Otomatik İzleme
 
-Windows ortamında gerçek Masaüstü dizini (`OneDrive\Masaüstü` dahil) `SHGetFolderPathW(0x0010)` API'si ile otomatik tespit edilir. Dosyalar yalnızca değiştiğinde (`mtime_ns` + `size` karşılaştırması) yeniden indekslenir.
+Windows ortamında gerçek Masaüstü dizini (`OneDrive\Masaüstü` dahil) `SHGetFolderPathW(0x0010)` API'si ile otomatik tespit edilir. Dosyalar yalnızca değiştiğinde (`mtime_ns` + `size` karşılaştırması) yeniden indekslenir. Masaüstü OneDrive'dan çıkarılır veya OneDrive'a taşınırsa izlenen klasör açılışta kendiliğinden yeni yere geçer; yeni gelen, taşınan ve silinen dosyalar tek tek işlenir, tam tarama yalnızca açılışta yapılır.
 
 ## Google OAuth 2.0 + PKCE Akışı
 
